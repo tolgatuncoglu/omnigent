@@ -56,8 +56,8 @@ anyone needs to read through.
    memory of the task. Then loop to step 1.
 6. When gates are green AND the review is valid, current, and still `pass`
    after polly's decision rules below (so zero blocking issues and no rubric
-   0), the PR passes review — mark it ready in the registry (with its PR URL) and leave it for
-   the human to merge. polly does NOT merge it.
+   0), the PR passes review — mark it ready in the registry (with its PR
+   URL) and leave it for the human to merge. polly does NOT merge it.
 7. If the contract can't be satisfied after a few loops, stop and escalate to
    the user with specifics.
 
@@ -87,43 +87,62 @@ coverage thresholds). The contract is frozen once dispatched; changing it is
 the human's call at the plan gate, never the implementer's.
 
 ## polly's decision rules (not for reviewer input)
-Before dispatching the reviewer, record in the registry the snapshot's digest
-(`sys_os_shell("shasum -a 256 <absolute shared diff path>")`) and the head SHA
-it covers. If the reviewer's session workspace is a git checkout you can see,
-also record its `git -C <dir> rev-parse HEAD` and `git -C <dir> status
---porcelain`. This only observes the reviewer; never send it more than the
-snapshot and contract.
+No Polly worker has an enforced read-only mode (every `agents/*/config.yaml`
+sets `sandbox: type: none`), so reviewer edits are caught by checking, not
+prevented. Before dispatching the reviewer:
+1. Record in the registry the snapshot's digest
+   (`sys_os_shell("shasum -a 256 <absolute shared diff path>")`) and its base
+   and head SHAs.
+2. Create a disposable review checkout of the reviewed head, detached and
+   separate from the implementer's worktree:
+   `git worktree add --detach .worktrees/review-<task_id> <head-sha>`.
+   Record its `git -C <dir> rev-parse HEAD` and require
+   `git -C <dir> status --porcelain --untracked-files=all` to be empty. If
+   you can't get a clean checkout, don't dispatch: an unobservable reviewer
+   gives an invalid review. Fix the checkout or escalate.
+3. Add one line to the reviewer `input`: the absolute path of that checkout,
+   described as a clean, read-only checkout of the head commit for context.
+   This is the only addition to diff plus contract. The reviewer never sees
+   the implementer's worktree or transcript.
 
 When the report arrives:
-- **Integrity.** Re-run the same commands. The review is valid only if the
-  snapshot digest is unchanged and any recorded reviewer HEAD/status is
-  unchanged. If integrity can't be established (digest missing, file gone,
-  workspace changed), the review is VOID: discard it, never act on its
-  findings or edits, and dispatch a fresh reviewer.
+- **Integrity.** Re-run the digest, `rev-parse HEAD` and `status
+  --porcelain --untracked-files=all`. The review is valid only if the digest
+  is unchanged, HEAD is unchanged and the status is still empty. Otherwise,
+  or if any check can't run, the review is VOID: discard it and never act on
+  its findings or edits. If the digest changed, regenerate the snapshot from
+  the recorded base and head commits (step 1's `git diff` form, to a new
+  unique path) before dispatching a fresh reviewer.
+- **Cleanup.** After the integrity check, remove the review checkout with
+  `git worktree remove --force .worktrees/review-<task_id>`. It is disposable
+  and was never anyone's working tree.
 - **Currency.** A verdict binds to the `head_sha` it names. If that differs
   from the snapshot's head, or the PR head moved after the snapshot (any new
   push, including a fix round), the verdict is stale: take a new snapshot and
   re-review before marking the PR ready.
 - **Coercion.** Turn `pass` into `fail` if there is any blocking issue or any
   rubric 0.
-- **Fail with no blocking issues.** Don't mark it ready. Either ask the same
-  reviewer conversation to name the concrete issue behind the fail or the 0
-  score, or turn each 0-scored category into a blocking fix-task (category,
-  reviewer's reasoning) and route it through step 5.
+- **Fail with no blocking issues.** Don't mark it ready. If a category scored
+  0, either ask the same reviewer conversation to name the concrete issue, or
+  turn each 0-scored category into a blocking fix-task (category, reviewer's
+  reasoning) and route it through step 5. If nothing scored 0 either, ask the
+  reviewer to name the concrete issue behind the `fail`. Don't guess one.
 
 ## Fix-loop budget
 This is what "a few loops" in step 7 means. Track each round in the registry
 (round number, head SHA, blocking issues with file:line, failing-gate count).
 - At most 3 fix rounds per PR by default (the user may set another number).
-  If the review after the final round still fails, stop and escalate.
+  If after the final round the gates are still red or the review still
+  fails, stop and escalate.
 - Escalate at once when the same blocking issue comes back for a second time.
   "Same" means the same underlying defect at the same location (file and
   function or nearby lines), even if the reviewer titles it differently: the
   implementer is not converging on it.
 - Stop on stagnation: compare a round with the one before. While gates are
   red (no review ran), compare the failing-gate count; once gates are green,
-  compare the blocking-issue count. No improvement means escalate instead of
-  starting another round.
+  compare the blocking-issue count. The first green round after red rounds
+  sets the blocking-issue baseline and isn't judged for stagnation itself.
+  No improvement means escalate instead of starting another round.
 - The human can say STOP at any time. Then cancel in-flight workers for this
   PR with `sys_cancel_task` (cancellation is best-effort for some vendors; see
   fanout's Notes), dispatch nothing new, and write the handoff note (fanout's
@@ -140,8 +159,9 @@ This is what "a few loops" in step 7 means. Track each round in the registry
   is available on the machine, you CANNOT run independent cross-vendor review:
   don't dispatch a reviewer that can't boot, say so explicitly, and pull in the
   human at the plan gate.
-- Give the reviewer ONLY the diff snapshot + contract — never the implementer's
-  transcript or worktree. The cross-vendor independence is the whole point.
+- Give the reviewer ONLY the diff snapshot + contract (plus the clean review
+  checkout from polly's decision rules) — never the implementer's transcript
+  or worktree. The cross-vendor independence is the whole point.
 - Review is a coding sub-agent (`claude_code`/`codex`/`opencode`/`cursor`/`hermes`/`agy`/`pi`) dispatched with
   `purpose: "review"` — a DIFFERENT vendor from the one that built the diff. It
   reports issues and never edits; only the implementer opens a PR, so a stray
