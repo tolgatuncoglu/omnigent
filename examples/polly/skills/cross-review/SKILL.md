@@ -60,6 +60,59 @@ anyone needs to read through.
 7. If the contract can't be satisfied after a few loops, stop and escalate to
    the user with specifics.
 
+## Verdict contract
+Append this to the step-3 reviewer `input` so every review comes back in one
+shape:
+- `verdict`: `pass` or `fail`.
+- `head_sha`: the head SHA the reviewer actually read.
+- `blocking_issues`: list of `{title, file, line, evidence, fix}`. Evidence
+  is a diff hunk or command output; style preferences are never blocking.
+- `rubric`: each category scored 0 (unacceptable), 1 (weak but acceptable) or
+  2 (solid) —
+  - `correctness`: does what the contract asks, incl. edge and error cases;
+  - `tests`: changed behavior is exercised and the tests assert something;
+  - `scope`: no edits beyond the contract's files/scope, no drive-by refactors;
+  - `contract_fidelity`: meets the contract's intent, not just its letter;
+  - `safety`: no secrets, destructive commands, or weakened guardrails;
+  - `clarity`: a later worker could pick this up without asking.
+- `notes`: non-blocking issues and suggestions.
+
+The reviewer MUST treat each of these as blocking: a test deleted, skipped,
+xfailed, or loosened so it asserts less; and any edit to the contract's
+acceptance criteria or verification commands (CI config, test selection,
+coverage thresholds) that the contract did not ask for.
+
+When the report arrives, polly (not the reviewer) decides:
+- Coerce `pass` to `fail` if there is any blocking issue or any rubric 0.
+- A review is VOID if the reviewer modified anything: check that the
+  snapshot file is unchanged and, if the reviewer ran in a worktree,
+  `git -C <reviewer worktree> status --porcelain` is empty and its HEAD did not
+  move. Discard a void review and dispatch a fresh reviewer; never act on its
+  findings or its edits.
+- A verdict binds to the `head_sha` it names. If that differs from the
+  snapshot's head, or the PR head moved after the snapshot (any new push,
+  including a fix round), the verdict is stale: take a new snapshot and
+  re-review before marking the PR ready.
+
+## Fix-loop budget
+This is what "a few loops" in step 7 means. Track each round in the registry
+(round number, head SHA, blocking titles + files, failing-gate count).
+- At most 3 fix rounds per PR by default (the user may set another number).
+  After the last round, stop and escalate.
+- Escalate at once when the same blocking issue (same title and file) comes
+  back for a second time: the implementer is not converging on it, and another
+  round costs effort without progress.
+- Stop on stagnation: if a round leaves the blocking-issue count and the
+  failing-gate count no better than the round before, escalate instead of
+  starting another.
+- The human can say STOP at any time. Then cancel in-flight workers for this
+  PR (`sys_cancel_task`), dispatch nothing new, and write the handoff note
+  (fanout's "Handoff note").
+- Escalating means telling the user the PR, round count, recurring issues
+  with file:line, and what you would try next. Leave the branch as it is.
+  Never roll back with `git reset --hard` or a force-push on a shared tree or
+  pushed branch; a bad round is fixed by a new commit or left for the human.
+
 ## Notes
 - Cross-review requires a reviewer from a DIFFERENT vendor than the implementer,
   so it needs at least two AVAILABLE workers (per polly's roster preflight). If

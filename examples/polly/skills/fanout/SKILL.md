@@ -45,6 +45,23 @@ dependency).
    and review is clean — the branch lives on the remote, so the worktree is
    disposable. Don't remove a worktree that still has open fix-tasks.
 
+## Handoff note
+When a task ends (ready, escalated, stopped, or abandoned), write one note
+with `sys_journal_write_note` before moving on, so a later session or the
+human can pick the task up without reading the transcripts. First line:
+`<task_id>: <ready|escalated|stopped|abandoned> — <PR URL or "no PR">`. Then
+these sections, written as short bullets that point to files, PRs, and
+sessions instead of pasting their content:
+- **Done** — what changed, file by file.
+- **Verified** — each gate as command, result, and the SHA it ran against
+  (e.g. `pytest -q tests/x.py` → 12 passed @ `abc1234`), plus the
+  cross-review verdict and the head SHA it covered.
+- **Broken / unverified** — failing or skipped gates, open blocking issues,
+  and anything not checked.
+- **Decisions** — each choice made, with the alternative you rejected and
+  why.
+- **Next step** — the single most useful next action and who should take it.
+
 ## Notes
 - Respect the per-turn dispatch cap (enforced by policy). More tasks than the
   cap → dispatch in waves (let the running batch finish before dispatching more).
