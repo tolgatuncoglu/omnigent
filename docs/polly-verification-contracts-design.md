@@ -20,23 +20,12 @@ Even a truthful worker might report twelve parametrized cases for three function
 The comparison requires the same files, command and commit
 (`examples/polly/config.yaml:209-217`). And if a fix lands after collection,
 neither number tells us whether the new commit passed. Record the execution
-first. Leave counting as an optional diagnostic.
+first. **Test counts are never part of evidence.** Keep them in diagnostics
+only, even when raw test output includes totals.
 
-### Lessons from a separate prototype
-
-These paths refer to the external `harness-starter-hardened` prototype. No
-runtime dependency or source import is proposed.
-
-- Its verifier records elapsed time, exit codes, agent, HEAD, dirtiness and a log,
-  yet sets passing solely from the failure count (`harness/harness.py:265-309`).
-  A local, uncommitted fix can make broken committed code look green. Reject dirty
-  input **and** dirty output even when every command exits zero.
-- The commit guard rejects test deletions and verification edits and compares
-  recorded commands and exits (`harness/harness.py:677-704`). Move command
-  integrity to the dispatch boundary. Keep test removal visible in diff review.
-- Reuse the canonical task digest and resume comparison
-  (`loops/planner.py:47-49`, `loops/pipeline.py:60-77`), plus the candidate,
-  specification and vendor checks (`loops/delivery.py:52-81,92-103`).
+A local fix can make a broken commit pass. Recording a dirty flag without
+checking it would preserve that mistake. Borrow the pattern of freezing a
+task digest and comparing it on resume, and require cleanliness for a pass.
 
 ## Scope
 
@@ -53,16 +42,28 @@ exercise the wrong behavior.
 | --- | --- | --- |
 | Version the registry alone | Simple to inspect beside the worktree mapping (`examples/polly/skills/fanout/SKILL.md:12-16`). | Anyone with the same file access can rewrite both the expected commands and their results. |
 | Use journal notes or Factory labels directly | The journal is append-only and accepts agent notes (`docs/session-journal.md:8-18`, `omnigent/tools/builtins/journal.py:3-6`). Factory checks reviewer authority and full commit values for approvals (`omnigent/factory/signoffs.py:146-160`). | A note can claim any exit code. A ticket approval answers a different question and would require a ticket for every task. |
-| **Recommended** — opt-in builtins backed by typed session records | Keep the runner responsible for execution and the session service responsible for identity, ordering and persistence. | Requires a protected append path and a runner capable of isolated execution. |
+| **Recommended** — server-written `verification` journal entries | Reuse session ordering, persistence and fork handling. Only trusted events contribute to readiness. | Requires a new entry kind and a protected append path. |
 
 Follow the journal's schema-only tool pattern, export the classes and register
-a separate tool group through ToolManager (`omnigent/tools/builtins/journal.py:13-16,545-554`,
-`omnigent/tools/builtins/__init__.py:39-43`, `omnigent/tools/manager.py:251-264`).
-Use the session service's ownership boundary for a new verification record type
-with runner-only result writes. Do not add result fields to general note writes.
-Optionally journal a short summary and run ID. Keep logs out of notes, which have
-entry size limits (`docs/session-journal.md:91-100`). Factory integrations could
-later link a run while retaining their own approval checks.
+a separate opt-in group through ToolManager (`omnigent/tools/builtins/journal.py:13-16,545-554`,
+`omnigent/tools/builtins/__init__.py:39-44`, `omnigent/tools/manager.py:251-264`).
+
+Extend the existing session journal. Only the server may append a
+`verification` entry after validating a human approval, dispatch, authenticated
+runner result or review event. Public writes cannot select this kind.
+`sys_journal_write_note` containing identical JSON remains an ordinary note.
+Derive status by reading typed entries in position order, with no separate
+verification database. Preserve the originating session ID when copying a
+journal prefix to a fork. Copied entries are history only and confer no
+approval or readiness (`docs/session-journal.md:15-26`).
+
+Notes have a 4 KiB limit (`docs/session-journal.md:89-90`). Apply the journal's
+16,383-byte stored envelope and 10,000-entry session limits to verification
+(`docs/session-journal.md:90-111`). Store one event per entry, including one
+per command result. Reference the frozen command by index and logs by opaque
+ID. Reject oversized contracts before dispatch. Persist a start entry before
+execution and require a final entry for success. A full journal or failed
+append blocks progress, even if the process succeeded.
 
 ## Proposed v1 records
 
@@ -72,36 +73,51 @@ attempt and review events immutable. Build the following read view from them.
 
 | Record | Fields and meaning |
 | --- | --- |
-| Contract | `version: 1`, unique `task_id`, exact `acceptance` text, nonempty ordered `commands` array of precise shell strings including file arguments, `digest`. Working directory is always the checkout root. |
+| Contract | `version: 1`, unique `task_id`, exact `acceptance` text, nonempty ordered `commands` array of precise shell strings including file arguments, `digest`, server-recorded `approval_id` and approver identity. Working directory is always the checkout root. |
 | Dispatch | Contract key and digest, approved worktree identity, branch, worker session and canonical `worker_vendor`. Bind the PR repository and number on first verified lookup. |
 | Attempt | Unique `run_id`, sequence, task key, contract digest, full `sha`, `clean_tree`, authenticated `runner_id`, worker session and vendor, UTC RFC 3339 `timestamp`, `result`, ordered command results. |
-| Command result | Contract index, exact command, integer `exit_code`, monotonic `duration_ms`, access-controlled `log_ref`, outcome. Use null exit for timeout, cancellation or failure to start. Record skipped slots explicitly with null metrics and no log. |
+| Command result | Contract index (resolve exact text on read), integer `exit_code`, monotonic `duration_ms`, access-controlled `log_ref`, outcome. Use null exit for timeout, cancellation or failure to start. Record skipped slots explicitly with null metrics and no log. |
 | Review | Run ID, digest, base and head SHA, diff fingerprint, reviewer session, `reviewer_vendor`, verdict, source message ID and UTC timestamp. The evidence view exposes null reviewer fields until review arrives. |
 
-Compute `digest` as lowercase SHA-256 hex over UTF-8 canonical JSON (RFC 8785)
-of exactly version, task ID, acceptance and commands. Preserve whitespace inside
-strings and command order. Recompute on load. A digest identifies content.
-Only access control and a stored original establish which content was approved.
+For v1, compute `digest` as lowercase SHA-256 hex over UTF-8 canonical JSON
+(RFC 8785) of exactly version, task ID, acceptance and commands. This is a
+proposed serialization choice. Preserve whitespace inside strings and command
+order. Recompute on load. Store the approval separately from the hashed fields
+so the user can approve the digest before the approval ID exists.
+
+## Invariants
+
+1. Only a human-approved contract may be dispatched. Its contents are immutable.
+2. Only verification tools backed by server-validated events produce evidence.
+3. Every command must run in order on a clean tree at the same full SHA and
+   exit zero. Missing results and unknown cleanliness block a pass.
+4. A changed PR head or contract digest makes prior evidence stale.
+5. Readiness requires a matching approval from a known vendor different from
+   the implementer's. A missing or stale review cannot authorize handoff.
 
 ## Dispatch, execution and readiness
 
-1. **Freeze.** At the plan gate show the exact task and commands to the human.
-   `sys_verify_freeze` stores the approved contract once. Repeating identical
-   input returns its digest. Different input for the same ID fails, including
-   on resume. Amendments require approval and a new ID that supersedes the old
-   one. Bind the digest to implementation dispatch before the worker starts.
-   Resolve vendor from authenticated dispatch metadata. Never take it from a
-   registry field or worker message.
-2. **Run.** Polly calls `sys_verify_run(task_id, digest, expected_sha)`.
-   Accept no command, path or result overrides. Resolve the bound checkout and
-   live PR head. Require both to match the full expected SHA. Acquire an
-   exclusive attempt for the task, invalidate prior readiness and check Git
-   status with staged, unstaged, untracked and submodule changes included.
-   Reject a dirty checkout before executing anything. Run in a fresh isolated
-   checkout of that commit without copying ignored local files. Check both
-   checkouts before and after each command and re-read the PR head at finish.
-   A Git error, missing head or changed SHA blocks success. Never clean the
-   worker's files automatically.
+1. **Freeze.** A human can supply commands or let Polly propose them.
+   `sys_verify_freeze` must raise a mandatory, one-time ASK showing the full
+   acceptance text, exact ordered commands, task, repository and digest.
+   Require an authenticated human decision bound server-side to those values
+   and the owning session. Persist its ID with the frozen contract. A generic
+   allow rule, agent reply, timeout or unattended run cannot authorize a freeze,
+   even for `["true"]`. Replaying an identical request returns the original
+   digest. Reject conflicting input on creation or resume. Changes require a
+   new ID and fresh approval that supersedes the old task. Bind the digest to
+   dispatch before the worker starts. Resolve vendor from authenticated
+   dispatch metadata.
+2. **Run.** V1 has **no local-branch mode**. Workers may test before opening
+   a PR, but those checks produce no receipt. Once the PR exists, Polly calls
+   `sys_verify_run(task_id, digest, expected_sha)`. Accept no command, path or
+   result overrides. Resolve the bound worker worktree and live PR head.
+   Require both to match the expected SHA. Acquire an exclusive attempt,
+   invalidate prior readiness and reject staged, unstaged, untracked or
+   submodule changes. Run at the bound worktree root. Check cleanliness and
+   HEAD immediately before and after each command, including after any policy
+   wait. Re-read the PR head at finish. Git errors and changed or missing
+   heads block success. Never clean the worker's files automatically.
 3. **Record.** Only the authenticated runner may finalize its assigned attempt
    once, using a short-lived capability bound to session, task, digest, SHA and
    sequence. Stop on first failure. Return `pass` only for exact ordered coverage,
@@ -133,31 +149,63 @@ as history and return `stale` for B. A registry edit cannot revive A.
 
 ## Execution and policy boundary
 
-Polly's example explicitly selects an unsandboxed caller process
-(`examples/polly/config.yaml:307-313`). Treat even approved commands as
-untrusted because the candidate controls scripts and dependencies. Require an
-isolated runner with a disposable checkout, read-only Git metadata, restricted
-network, no host credentials or runner tokens, and bounded CPU, time and output.
-Keep status probes and receipt writes outside the command sandbox. Terminate
-descendants before final inspection. Clean Git status alone cannot detect
-transient writes or prove reproducibility.
+### Inputs and authority
 
-Authorize both the verification tool and **each exact shell invocation** through
-the ordinary shell policy path, including ASK and DENY. Approval of the plan
-cannot waive a later policy decision. The OS approval policy names
-`sys_os_shell` and GitHub policy has a configured shell tool list
-(`docs/POLICIES.md:257-259,385-403`). Calling the environment directly could
-miss those checks. Share the policy-checked dispatch to the OS shell adapter
-(`omnigent/tools/builtins/os_env.py:349-379`) and honor enforced sandbox settings
-(`docs/POLICIES.md:283-296`). Block on missing isolation, approval, policy
-support or trustworthy exit status. Never retry through an unrestricted shell.
+Full-match `task_id` against `[a-z0-9][a-z0-9_-]{0,63}` and every commit SHA
+against `[0-9a-f]{40}`. Reject invalid input before any process starts. Resolve
+the checkout from trusted dispatch metadata and verify its canonical path.
+Use Git argv arrays with fixed options and separate validated operands for
+runner probes. Never interpolate task IDs, paths, SHAs, acceptance text,
+registry data or output into shell strings. Treat contract commands as
+human-approved code. Execute their exact bytes without templating, concatenation
+or a generated `cd` prefix.
 
-Keep bounded, redacted logs outside both trees under session access controls.
-Treat output as untrusted text. Return opaque references and truncation markers.
-Expire logs with the session's configured retention period and show expired
-references explicitly. A fork may copy journal history
-(`docs/session-journal.md:18-24`), so validate ownership on every read and never
-inherit readiness through a copied note.
+### One policy decision per command
+
+The shell adapter describes the tool and forwards to `_os_env.shell`
+(`omnigent/tools/builtins/os_env.py:349-379`). The runner's background path
+evaluates `PHASE_TOOL_CALL` by name and arguments before execution when
+session and server context are present
+(`omnigent/runner/tool_dispatch.py:11221-11267,11375-11395`).
+
+1. Evaluate the outer `sys_verify_run` under its own name. It takes identifiers
+   only. Keep it out of `shell_tools` and `ask_on_os_tools` because neither
+   can inspect commands on that outer call.
+2. For **each** frozen command, dispatch one real `sys_os_shell` call in the
+   owning session with `arguments.command` equal to that command and the
+   bounded timeout. Require a fresh `PHASE_TOOL_CALL` evaluation on that exact
+   name and argument object before execution, including for background work.
+   Await resolution of ASK. Denial, timeout, missing context or evaluation
+   error blocks the attempt. Never invoke the adapter directly or carry one
+   approval across commands.
+3. This preserves `ask_on_os_tools` approval for each shell call
+   (`omnigent/policies/builtins/safety.py:389-396,431-442`). GitHub policy
+   parses `arguments.command` only for configured shell names
+   (`omnigent/policies/builtins/github.py:1922-1924,2179-2185`).
+   The documented default is `["sys_os_shell"]` (`docs/POLICIES.md:403`).
+   The implementation defaults to a broader set including that name
+   (`omnigent/policies/builtins/github.py:100-102`,
+   `omnigent/policies/builtins/_shell.py:29-41`). If an active GitHub policy
+   explicitly excludes `sys_os_shell`, block enrollment until the operator
+   includes it. Do not silently widen policy configuration.
+
+### Execution environment
+
+V1 uses the bound worktree in the configured OS environment. Preserve enforced
+sandbox settings (`docs/POLICIES.md:283-296`) and block if that environment
+cannot target the worktree or return reliable exit status. Polly's example
+uses an unsandboxed caller process (`examples/polly/config.yaml:307-313`).
+Disclose that exposure in the freeze prompt. Restrict this mode to trusted
+repositories because scripts can use host credentials, ignored files or
+transient writes that clean status checks cannot detect. Never expose receipt
+credentials to commands. Keep bounded, redacted logs outside the worktree,
+check session access on read and show truncation and expiration explicitly.
+
+A later phase adds a disposable checkout of the verified SHA without ignored
+local files, read-only Git metadata, restricted network and no host credentials.
+Check both source and disposable trees throughout. If this mode is selected,
+fail closed when isolation is unavailable. Initial worktree verification
+does not depend on that runner.
 
 ## Polly skills and rollout
 
@@ -189,11 +237,14 @@ the series.
 
 | PR | Acceptance criteria and verification |
 | --- | --- |
-| 1. Contract format and session storage | Unit fixtures show stable digest across key order, changed digest for reordered commands or edited acceptance, rejection of empty lists and mismatched resume. Concurrent freezes produce one original. Cross-session reads fail. |
-| 2. Opt-in tools and dispatch binding | Registration tests show tools absent by default. An integration test binds the approved digest and worker identity before dispatch, rejects spoofed metadata and prevents ordinary journal or registry writes from creating evidence. |
-| 3. Isolated execution and receipts | Temporary Git repositories cover staged, unstaged, untracked, dirty submodule, zero-exit mutation and moving HEAD. Verify ordered exits, durations, log access, redaction, timeout and retry races. DENY, unanswered ASK and missing isolation execute nothing. A clean success alone produces a passing attempt. |
-| 4. Independent review and status | Replay a same-vendor alias, missing identity, altered snapshot, late approval and head change during lookup. Each blocks readiness. A matching independent approval passes. A failed rerun supersedes green. |
-| 5. Polly opt-in and examples | Exercise one end-to-end task from freeze through failed check, fix, fresh review and human handoff. Confirm a subsequent push makes it stale, a parametrized count cannot override results, and legacy and mixed-version sessions follow rollout rules. |
+| 1. Pure contract module | Schema, validation, digest and unit fixtures only, plus a registration test proving the disabled group exposes no tools. Check stable key ordering, sensitivity to command order and acceptance edits, blank commands, path traversal, shell metacharacters in IDs, short or uppercase SHAs and trailing newlines. No storage or execution. |
+| 2. Journal persistence | Round-trip typed entries. Reject forged note payloads, cross-session reads and oversized writes. Forked history cannot authorize a run. Full journals and missing final entries cannot yield a pass. |
+| 3. Freeze and dispatch | Require a human ASK receipt even for `["true"]`. Reject agent approval, timeout, digest substitution and cross-session replay. Concurrent identical freezes produce one original. Reject changed input on resume and spoofed worker metadata. |
+| 4. Policy and command dispatch | Spy on the run call and one shell evaluation per command. Verify exact arguments, ASK resolution, DENY on the second command, missing context and GitHub shell exclusions. Exercise foreground and background paths. Assert Git uses argv and hostile metadata never alters shell text. |
+| 5. Worktree checks and receipts | Temporary repos cover absent PR, staged, unstaged, untracked and submodule changes, zero-exit mutation and moving HEAD. Verify ordered exits, duration, redacted log access, timeouts, failed retries and late writes. Only a clean complete run passes. |
+| 6. Independent review and status | Reject same-vendor aliases, unknown identities, changed snapshots, stale approvals and moving heads. Accept a matching independent approval. A failed rerun supersedes green. |
+| 7. Polly opt-in | Exercise freeze, failure, fix, fresh review and human handoff end to end. A push invalidates readiness. Assert counts never enter evidence. Verify legacy and mixed-version behavior. |
+| 8. Optional disposable checkout | Test isolation from ignored files and host credentials, cleanup after timeout and no fallback when requested isolation fails. Keep worktree mode independently usable. |
 
 ## Draft upstream feature issue
 
@@ -201,20 +252,44 @@ Contributor feature work needs an issue first. Link intermediate PRs with
 `Part of #<issue>` and the completing PR with `Closes #<issue>`. Documentation
 alone is exempt (`CONTRIBUTING.md:522-558`).
 
-> **Title — Let Polly record verification against a frozen task and PR head**
->
-> Polly passes acceptance text in a worker prompt and manually reconciles test
-> totals (`examples/polly/skills/fanout/SKILL.md:16-22`,
-> `examples/polly/config.yaml:209-217`). After a fix push, how can a human
-> tell which checks actually passed on the commit awaiting review?
->
-> I propose an opt-in session record for the approved criteria and ordered
-> commands. A policy-checked runner would record exits, durations and log links
-> for a clean commit. Polly would report ready only after a different vendor
-> approves that same candidate. Dirty checkouts, edited contracts and stale
-> reviews must block handoff. Existing tasks would keep their current workflow.
->
-> Would maintainers support starting with contract validation and persistence
-> behind a disabled tool group, then adding execution and review in separate
-> PRs? Which session storage and isolated runner boundaries should the first
-> implementation target?
+Suggested issue fields follow `.github/ISSUE_TEMPLATE/feature_request.yml:1-112`.
+
+### [Feature] Record Polly verification against a frozen task and PR head
+
+#### Problem or use case
+
+Polly passes acceptance text in a worker prompt and manually reconciles test
+totals (`examples/polly/skills/fanout/SKILL.md:16-22`,
+`examples/polly/config.yaml:209-217`). After a fix push, how can a human
+tell which checks actually passed on the commit awaiting review?
+
+#### Proposed solution
+
+Let the user approve exact criteria and commands before dispatch. Record
+each policy-checked command's exit, duration and log ID in server-written
+journal entries tied to a clean PR head and contract digest. Require independent
+cross-vendor approval of the current candidate before handoff. Keep this
+opt-in. Start with a small contract validation and digest PR.
+
+#### Alternatives considered
+
+- **Journal notes only** allow agents to assert results without running checks
+  (`omnigent/tools/builtins/journal.py:3-6`).
+- **Factory labels** bind approvals to commits but would couple verification to
+  tickets (`omnigent/factory/signoffs.py:108-125,154-160`).
+- **Registry only** leaves results writable by the orchestrator
+  (`examples/polly/config.yaml:201-207`).
+- **Extend Otto review_cycle receipts** to carry command results. Their head
+  and feedback checks are useful precedent
+  (`dev/agent-skills/otto-pr-review-loop/review_cycle.py:370-380`), but Polly
+  needs trusted execution records before review starts.
+
+#### Suggested dropdown selections
+
+| Field | Selection |
+| --- | --- |
+| Harness | Not applicable |
+| Platform or device | Not platform-specific |
+| Harness mode | Not applicable |
+| Expected reach | Some users |
+| Authentication type | Not authentication-related |
