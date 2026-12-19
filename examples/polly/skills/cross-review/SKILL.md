@@ -88,34 +88,34 @@ the human's call at the plan gate, never the implementer's.
 
 ## polly's decision rules (not for reviewer input)
 No Polly worker has an enforced read-only mode (every `agents/*/config.yaml`
-sets `sandbox: type: none`), so reviewer edits are caught by checking, not
-prevented. Before dispatching the reviewer:
-1. Record in the registry the snapshot's digest
-   (`sys_os_shell("shasum -a 256 <absolute shared diff path>")`) and its base
-   and head SHAs.
-2. Create a disposable review checkout of the reviewed head, detached and
-   separate from the implementer's worktree:
-   `git worktree add --detach .worktrees/review-<task_id> <head-sha>`.
-   Record its `git -C <dir> rev-parse HEAD` and require
-   `git -C <dir> status --porcelain --untracked-files=all` to be empty. If
-   you can't get a clean checkout, don't dispatch: an unobservable reviewer
-   gives an invalid review. Fix the checkout or escalate.
-3. Add one line to the reviewer `input`: the absolute path of that checkout,
-   described as a clean, read-only checkout of the head commit for context.
-   This is the only addition to diff plus contract. The reviewer never sees
-   the implementer's worktree or transcript.
+sets `sandbox: type: none` and `cwd: .`), so reviewer edits are detected, not
+prevented. The checks below only see changes inside one monitored review
+directory, not the whole filesystem. That directory is an integrity
+mechanism, not extra review context. Before dispatching the reviewer:
+1. Create a fresh, empty review directory outside every worktree
+   (`sys_os_shell("mktemp -d -t polly-review-<task_id>")`) and put the
+   step-1 snapshot there as its only file: write it there directly, or copy
+   a supplied diff file in. Record the snapshot's base and head SHAs.
+2. Record the directory's baseline manifest, which covers the snapshot's
+   digest: `sys_os_shell("find <dir> -type f -exec shasum -a 256 {} + | sort")`.
+   It must list exactly the one snapshot file. If you can't build that
+   baseline, don't dispatch: a review Polly can't observe is invalid. Fix
+   the directory or escalate.
+3. The reviewer still gets only the snapshot's absolute path and the
+   contract. Add one line to its `input`: work only inside that directory,
+   use only the snapshot and contract as evidence, and change nothing.
 
 When the report arrives:
-- **Integrity.** Re-run the digest, `rev-parse HEAD` and `status
-  --porcelain --untracked-files=all`. The review is valid only if the digest
-  is unchanged, HEAD is unchanged and the status is still empty. Otherwise,
-  or if any check can't run, the review is VOID: discard it and never act on
-  its findings or edits. If the digest changed, regenerate the snapshot from
-  the recorded base and head commits (step 1's `git diff` form, to a new
-  unique path) before dispatching a fresh reviewer.
-- **Cleanup.** After the integrity check, remove the review checkout with
-  `git worktree remove --force .worktrees/review-<task_id>`. It is disposable
-  and was never anyone's working tree.
+- **Integrity.** Re-run the manifest command. The review is valid only if
+  the manifest matches the baseline exactly, with no file added, removed or
+  changed. A mismatch, a check that can't run, or any known edit anywhere
+  (seen by Polly or reported by the reviewer) makes the review VOID: discard
+  it and never act on its findings or edits. If the snapshot changed,
+  regenerate it from the recorded base and head commits (step 1's `git diff`
+  form) into a new review directory before dispatching a fresh reviewer.
+- **Cleanup.** Keep the directory until any clarification round with the
+  same reviewer is done, re-checking integrity after each round. Then delete
+  it (`rm -rf <dir>`).
 - **Currency.** A verdict binds to the `head_sha` it names. If that differs
   from the snapshot's head, or the PR head moved after the snapshot (any new
   push, including a fix round), the verdict is stale: take a new snapshot and
@@ -159,9 +159,8 @@ This is what "a few loops" in step 7 means. Track each round in the registry
   is available on the machine, you CANNOT run independent cross-vendor review:
   don't dispatch a reviewer that can't boot, say so explicitly, and pull in the
   human at the plan gate.
-- Give the reviewer ONLY the diff snapshot + contract (plus the clean review
-  checkout from polly's decision rules) — never the implementer's transcript
-  or worktree. The cross-vendor independence is the whole point.
+- Give the reviewer ONLY the diff snapshot + contract — never the implementer's
+  transcript or worktree. The cross-vendor independence is the whole point.
 - Review is a coding sub-agent (`claude_code`/`codex`/`opencode`/`cursor`/`hermes`/`agy`/`pi`) dispatched with
   `purpose: "review"` — a DIFFERENT vendor from the one that built the diff. It
   reports issues and never edits; only the implementer opens a PR, so a stray
