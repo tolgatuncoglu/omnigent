@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import FrozenInstanceError, replace
+from datetime import UTC, datetime
 
 import pytest
 
-from omnigent.entities.verification import Approval, Contract, validate_sha
+from omnigent.entities.verification import Approval, Attempt, Contract, validate_sha
 
 _CONTRACT = Contract("task_1", " café\n", (' echo "ok" ', "pytest -q"))
 _APPROVAL = Approval("decision", "reviewer", "worktree")
@@ -21,6 +22,24 @@ def test_known_digest_and_key_order() -> None:
     del data["approval"]
     assert Contract.loads(json.dumps(dict(reversed(data.items())))) == _CONTRACT
     assert Contract.loads(json.dumps(data, sort_keys=True)) == _CONTRACT
+
+
+def test_canonical_control_and_unicode_bytes() -> None:
+    contract = Contract("edge", "\\\t\u001f\u007f\u2028😀", ("true",))
+    # JCS escapes the backslash and C0 controls, leaving DEL and higher scalars literal.
+    expected = (
+        rb'{"acceptance":"\\\t\u001f'
+        b"\x7f\xe2\x80\xa8\xf0\x9f\x98\x80"
+        b'","commands":["true"],"task_id":"edge","version":1}'
+    )
+    assert contract.canonical_bytes() == expected
+    assert contract.digest == "5835b3a3520b2c1012f3a4aec2c3c3c253f4ef4040a640e4eeaf0479fd34e7f2"
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_nonfinite_numbers_rejected_during_parsing(token: str) -> None:
+    with pytest.raises(ValueError, match="invalid JSON constant"):
+        Contract.loads('{"version":' + token + "}")
 
 
 def test_approval_does_not_change_digest() -> None:
@@ -133,3 +152,34 @@ def test_duplicate_keys_at_each_depth(key: str) -> None:
 def test_unpaired_surrogate_is_invalid_unicode() -> None:
     with pytest.raises(UnicodeEncodeError):
         replace(_CONTRACT, acceptance="bad\ud800")
+
+
+@pytest.fixture
+def attempt() -> Attempt:
+    return Attempt(
+        run_id="run-1",
+        sequence=1,
+        task_id=_CONTRACT.task_id,
+        contract_digest=_CONTRACT.digest,
+        sha="a" * 40,
+        clean_tree=True,
+        runner_id="runner",
+        execution_tier="worktree",
+        worker_session_id="worker",
+        worker_vendor="vendor",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        result="blocked",
+        command_results=(),
+    )
+
+
+@pytest.mark.parametrize("sha", ["a" * 39, "A" * 40, "a" * 40 + "\n"])
+def test_attempt_rejects_invalid_sha(attempt: Attempt, sha: str) -> None:
+    with pytest.raises(ValueError, match="sha"):
+        replace(attempt, sha=sha)
+
+
+@pytest.mark.parametrize("digest", ["a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n"])
+def test_attempt_rejects_invalid_digest(attempt: Attempt, digest: str) -> None:
+    with pytest.raises(ValueError, match="contract_digest"):
+        replace(attempt, contract_digest=digest)

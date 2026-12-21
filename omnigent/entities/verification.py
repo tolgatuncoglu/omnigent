@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Never
 
 
 def validate_sha(value: object) -> str:
@@ -42,6 +42,10 @@ class Approval:
             raise ValueError("unknown execution_tier")
 
 
+def _reject_constant(token: str) -> Never:
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -74,13 +78,14 @@ class Contract:
         if self.approval is not None and not isinstance(self.approval, Approval):
             raise ValueError("invalid approval")
 
-    @property
-    def digest(self) -> str:
-        """SHA-256 of the RFC 8785 subset used by v1.
+    def canonical_bytes(self) -> bytes:
+        """Encode the hashed fields using the v1 subset of RFC 8785.
 
-        The fixed ASCII keys sort identically by code point and UTF-16.
-        Compact JSON with literal Unicode gives JCS string escaping and
-        preserves array order. The only number allowed is integer 1.
+        The body is one object with fixed ASCII keys, strings, a list of
+        strings and the integer 1. Validation excludes floats, bool as a
+        number, NaN, Infinity, non-ASCII keys and nested objects. Approval
+        is separate. ASCII keys sort identically by code point and UTF-16,
+        and compact JSON with literal Unicode gives JCS string escaping.
         """
         body = {
             "version": self.version,
@@ -89,7 +94,12 @@ class Contract:
             "commands": self.commands,
         }
         canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return canonical.encode("utf-8")
+
+    @property
+    def digest(self) -> str:
+        """Lowercase SHA-256 hex of the canonical v1 body."""
+        return hashlib.sha256(self.canonical_bytes()).hexdigest()
 
     def dumps(self) -> str:
         """Encode the contract, its digest and any approval as JSON."""
@@ -98,7 +108,7 @@ class Contract:
     @classmethod
     def loads(cls, text: str | bytes) -> Contract:
         """Reject ambiguous or malformed records and verify the supplied digest."""
-        data = json.loads(text, object_pairs_hook=_unique_object)
+        data = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
         if not isinstance(data, dict):
             raise ValueError("expected a contract object")
         approval = data.pop("approval", None)
@@ -154,3 +164,10 @@ class Attempt:
     timestamp: datetime
     result: str
     command_results: tuple[CommandResult, ...]
+
+    def __post_init__(self) -> None:
+        validate_sha(self.sha)
+        if not isinstance(self.contract_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", self.contract_digest
+        ):
+            raise ValueError("contract_digest must be 64 lowercase hex characters")
