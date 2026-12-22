@@ -168,6 +168,7 @@ JOURNAL_ENTRY_KIND: dict[str, int] = {
     "dispatch_result": 4,
     "plan": 5,
     "plan_status": 6,
+    "verification": 7,
 }
 
 # Proactive-agent Inbox items (``inbox_items``).

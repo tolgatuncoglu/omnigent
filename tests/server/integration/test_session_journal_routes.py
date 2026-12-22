@@ -600,6 +600,8 @@ async def test_reading_needs_read_access_and_writing_needs_edit(
             400,
             "stored bytes; the limit is 2000",
         ),
+        (_write("verification", {"record": "attempt"}, "k"), 422, "kind"),
+        (_write("note", {"body": "x", "kind": "verification"}, "k"), 400, "invalid_entry"),
         (_write("dispatch", {"dispatch_id": "x"}, "k"), 422, "kind"),
         (
             {"kind": "note", "content": {"body": "x"}, "idempotency_key": ""},
@@ -802,6 +804,10 @@ async def test_the_agents_tools_write_and_read_through_the_runner(
     assert (await run("sys_journal_write_status", {"status": "done"}))["error"].startswith(
         "invalid_entry: text is required"
     )
+    forged = await run("sys_journal_write_note", {"kind": "verification", "body": "pass"})
+    assert forged["error"].startswith("invalid_entry")
+    private = await run("sys_journal_read", {"kind": "verification"})
+    assert private["error"].startswith("invalid_entry")
     too_large = await run("sys_journal_write_note", {"body": "x" * 4097})
     assert too_large["error"].startswith("entry_too_large: body is 4097 bytes")
     # Two steps now, so a status must name one; the server says so.

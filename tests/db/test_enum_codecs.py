@@ -166,6 +166,7 @@ def test_shipped_codes_are_stable() -> None:
         "dispatch_result": 4,
         "plan": 5,
         "plan_status": 6,
+        "verification": 7,
     }
 
 

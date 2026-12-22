@@ -10,11 +10,11 @@ the work goes. Each entry has a kind:
   step is its current one.
 * ``note``: Markdown the agent keeps for itself and for people, first line
   first.
-* ``dispatch``, ``dispatch_result`` and ``plan_status``: written by Omnigent,
+* ``dispatch``, ``dispatch_result``, ``plan_status`` and ``verification``: written by Omnigent,
   not by agents.
 
 The normalizers here check an entry's fields and return the content to store.
-The journal store runs them on every append, so every write path applies them.
+Private verification events have a separate typed codec and append path.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-JOURNAL_KINDS: tuple[str, ...] = (
+PUBLIC_JOURNAL_KINDS: tuple[str, ...] = (
     "status",
     "note",
     "dispatch",
@@ -33,6 +33,7 @@ JOURNAL_KINDS: tuple[str, ...] = (
     "plan",
     "plan_status",
 )
+JOURNAL_KINDS = (*PUBLIC_JOURNAL_KINDS, "verification")
 # The kinds an agent writes through its tools; Omnigent writes the rest.
 AGENT_KINDS: frozenset[str] = frozenset({"status", "note", "plan"})
 

@@ -24,11 +24,12 @@ from collections.abc import Mapping, Sequence
 from itertools import batched
 from typing import Any, TypeVar
 
-from sqlalchemy import Row, Select, delete, func, literal, select, tuple_, union_all, update
+from sqlalchemy import Row, Select, case, delete, func, literal, select, tuple_, union_all, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
+from zstandard import ZstdError
 
 from omnigent.db import compression
 from omnigent.db.db_models import (
@@ -48,9 +49,9 @@ from omnigent.db.utils import (
 )
 from omnigent.entities.session_journal import (
     IDEMPOTENCY_KEY_MAX_CHARS,
-    JOURNAL_KINDS,
     JOURNAL_MAX_ENTRIES,
     JOURNAL_PAGE_MAX,
+    PUBLIC_JOURNAL_KINDS,
     InvalidJournalEntryError,
     JournalAppend,
     JournalEntry,
@@ -62,9 +63,17 @@ from omnigent.entities.session_journal import (
     normalize_content,
     normalize_step_id,
 )
+from omnigent.entities.verification import Attempt
+from omnigent.entities.verification_records import (
+    Record,
+    VerificationHistory,
+    decode_entry,
+    encode_record,
+)
 from omnigent.errors import StaleCursorError
 from omnigent.util.uuid import InvalidUuidError, uuid_to_bytes
 
+_VERIFICATION_KIND = encode_journal_entry_kind("verification")
 _PLAN_KIND = encode_journal_entry_kind("plan")
 _STATUS_KIND = encode_journal_entry_kind("status")
 _PLAN_STATUS_KIND = encode_journal_entry_kind("plan_status")
@@ -425,7 +434,7 @@ class SessionJournalStore:
         """Append an entry to the session's journal.
 
         :param conversation_id: The session, e.g. ``"0123…cdef"``.
-        :param kind: One of :data:`~omnigent.entities.session_journal.JOURNAL_KINDS`.
+        :param kind: One of :data:`~omnigent.entities.session_journal.PUBLIC_JOURNAL_KINDS`.
         :param content: The kind's fields, checked with
             :func:`~omnigent.entities.session_journal.normalize_content`. A plan's
             version increments here; its graph revision changes only for a new
@@ -635,6 +644,82 @@ class SessionJournalStore:
         )
         return JournalAppend(entry=entry, created=created)
 
+    def append_verification(self, session_id: str, repository: str, record: Record) -> None:
+        """Append a trusted server event without touching workflow run boundaries."""
+        if isinstance(record, Attempt) and len(record.command_results) >= JOURNAL_MAX_ENTRIES:
+            raise JournalFullError(JOURNAL_MAX_ENTRIES)
+        stored = self._stored_contents(encode_record(session_id, repository, record))
+
+        def write(session: Session) -> None:
+            position = self._lock_head(session, session_id)
+            if not self._session_exists(session, session_id):
+                raise JournalSessionNotFoundError(session_id)
+            if position + len(stored) > JOURNAL_MAX_ENTRIES:
+                raise JournalFullError(JOURNAL_MAX_ENTRIES)
+            stamp = now_epoch()
+            for offset, content in enumerate(stored):
+                entry_id = uuid.uuid4().hex
+                session.add(
+                    SqlSessionJournalEntry(
+                        workspace_id=current_workspace_id(),
+                        conversation_id=session_id,
+                        position=position + offset,
+                        created_at=stamp,
+                        id=entry_id,
+                        kind=_VERIFICATION_KIND,
+                        idempotency_key=f"verification:{entry_id}",
+                        content=content,
+                    )
+                )
+            _set_next_position(session, session_id, position + len(stored))
+
+        run_write_transaction(self._session_immediate, "append_verification", write)
+
+    def read_verification(self, session_id: str, *, caller_session_id: str) -> VerificationHistory:
+        """Read one snapshot for the authenticated session, including fork provenance."""
+        if caller_session_id != session_id:
+            raise PermissionError("verification belongs to another session")
+        entries, heads = SqlSessionJournalEntry, SqlSessionJournalHead
+        # Check every position against the head in the same statement. Project only
+        # private content so a missing suffix can't revive an older pass.
+        statement = (
+            select(
+                entries.position,
+                entries.kind,
+                heads.next_position,
+                case((entries.kind == _VERIFICATION_KIND, entries.content)).label("payload"),
+            )
+            .join(
+                heads,
+                (entries.workspace_id == heads.workspace_id)
+                & (entries.conversation_id == heads.conversation_id),
+            )
+            .where(
+                entries.workspace_id == current_workspace_id(),
+                entries.conversation_id == session_id,
+            )
+            .order_by(entries.position)
+            .limit(JOURNAL_MAX_ENTRIES)
+        )
+        with self._session("read_verification") as session:
+            rows = session.execute(statement).all()
+        if not rows or rows[0].next_position != len(rows):
+            return VerificationHistory((), False)
+        stored = []
+        try:
+            for position, row in enumerate(rows):
+                if row.position != position:
+                    return VerificationHistory((), False)
+                if decode_journal_entry_kind(row.kind) == "verification":
+                    stored.append(row.payload)
+            texts = self._decode_contents(stored) if stored else []
+            if len(texts) != len(stored):
+                return VerificationHistory((), False)
+            events = tuple(decode_entry(text, session_id) for text in texts)
+        except (ValueError, TypeError, RecursionError, ZstdError):
+            return VerificationHistory((), False)
+        return VerificationHistory(events, len(rows) < JOURNAL_MAX_ENTRIES)
+
     # ── Reads ─────────────────────────────────────────
 
     @staticmethod
@@ -646,6 +731,7 @@ class SessionJournalStore:
                     SqlSessionJournalEntry.workspace_id == current_workspace_id(),
                     SqlSessionJournalEntry.conversation_id == conversation_id,
                     SqlSessionJournalEntry.id == entry_id,
+                    SqlSessionJournalEntry.kind != _VERIFICATION_KIND,
                 )
                 .order_by(SqlSessionJournalEntry.position)
                 .limit(1),
@@ -687,8 +773,8 @@ class SessionJournalStore:
             raise ValueError(f"limit must be between 1 and {JOURNAL_PAGE_MAX}")
         if order not in ("asc", "desc"):
             raise ValueError("order must be 'asc' or 'desc'")
-        if kind is not None and kind not in JOURNAL_KINDS:
-            raise ValueError(f"kind must be one of {', '.join(JOURNAL_KINDS)}")
+        if kind is not None and kind not in PUBLIC_JOURNAL_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(PUBLIC_JOURNAL_KINDS)}")
         if step is not None:
             step = normalize_step_id(step)
         after_id = _entry_id(after, "after") if after is not None else None
@@ -701,6 +787,8 @@ class SessionJournalStore:
         )
         if kind is not None:
             stmt = stmt.where(SqlSessionJournalEntry.kind == encode_journal_entry_kind(kind))
+        else:
+            stmt = stmt.where(SqlSessionJournalEntry.kind != _VERIFICATION_KIND)
         if step is not None:
             stmt = stmt.where(SqlSessionJournalEntry.step == step)
         with self._session("read_page") as session:
@@ -967,6 +1055,7 @@ class SessionJournalStore:
                         SqlSessionJournalEntry.workspace_id == current_workspace_id(),
                         SqlSessionJournalEntry.conversation_id == conversation_id,
                         SqlSessionJournalEntry.id == entry_id,
+                        SqlSessionJournalEntry.kind != _VERIFICATION_KIND,
                     )
                     .limit(1),
                     "ix_session_journal_entries_id",
