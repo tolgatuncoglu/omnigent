@@ -38,7 +38,7 @@ import httpx
 
 from omnigent.entities.session_journal import (
     IDEMPOTENCY_KEY_MAX_CHARS,
-    JOURNAL_KINDS,
+    PUBLIC_JOURNAL_KINDS,
     InvalidJournalEntryError,
     JournalEntryTooLargeError,
     normalize_note,
@@ -397,6 +397,8 @@ def _write_request(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
     if step is not None:
         step = normalize_step_id(step)
     if tool_name == "sys_journal_write_note":
+        if "kind" in args:
+            raise InvalidJournalEntryError("a note cannot select an entry kind")
         return {"kind": "note", "content": normalize_note(args.get("body")), "step": step}
     if tool_name == "sys_journal_write_status":
         content = normalize_status(args.get("status"), text=args.get("text"))
@@ -861,8 +863,8 @@ async def _read(
     kind, step, limit = args.get("kind"), args.get("step"), args.get("limit")
     if not isinstance(target, str):
         return _error("invalid_entry: conversation_id must be a session ID")
-    if kind is not None and kind not in JOURNAL_KINDS:
-        return _error(f"invalid_entry: kind must be one of {', '.join(JOURNAL_KINDS)}")
+    if kind is not None and kind not in PUBLIC_JOURNAL_KINDS:
+        return _error(f"invalid_entry: kind must be one of {', '.join(PUBLIC_JOURNAL_KINDS)}")
     if limit is None:
         limit = JOURNAL_READ_PAGE_MAX
     if not isinstance(limit, int) or not 1 <= limit <= JOURNAL_READ_PAGE_MAX:

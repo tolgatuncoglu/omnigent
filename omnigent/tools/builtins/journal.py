@@ -21,11 +21,11 @@ from __future__ import annotations
 from typing import Any
 
 from omnigent.entities.session_journal import (
-    JOURNAL_KINDS,
     NOTE_BODY_MAX_BYTES,
     PLAN_DESCRIPTION_MAX_CHARS,
     PLAN_MAX_STEPS,
     PLAN_NAME_MAX_CHARS,
+    PUBLIC_JOURNAL_KINDS,
     STEP_ID_MAX_CHARS,
     STEP_STATUSES,
 )
@@ -95,7 +95,7 @@ class SysJournalReadTool(Tool):
                 },
                 "kind": {
                     "type": "string",
-                    "enum": list(JOURNAL_KINDS),
+                    "enum": list(PUBLIC_JOURNAL_KINDS),
                     "description": "Only entries of this kind.",
                 },
                 "step": {
