@@ -371,7 +371,9 @@ export function FactoryRulesOverview({
             <div className="min-w-0 flex-1">
               <h4 className="font-medium">Session defaults</h4>
               <p className="text-muted-foreground">
-                Host, working directory, worktree, agent, model and effort for new sessions.
+                {onSettings
+                  ? "Choose the Project Default agent in Project settings, along with the host, working directory, worktree, model and effort for new sessions."
+                  : "Host, working directory, worktree, agent, model and effort for new sessions."}
               </p>
             </div>
             {onSettings && (

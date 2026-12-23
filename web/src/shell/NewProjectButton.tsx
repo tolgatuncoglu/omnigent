@@ -42,6 +42,7 @@ import {
   sandboxHostChoice,
   sandboxHostChoiceProvider,
 } from "@/lib/hostPreferences";
+import { isInsidePopper } from "@/lib/dialogDismissGuard";
 import { isImeCompositionKeyEvent } from "@/lib/ime";
 import { setFactoryEnabled } from "@/lib/factoryApi";
 import {
@@ -55,6 +56,9 @@ import type { Project, ProjectConfig } from "@/lib/projectsApi";
 import { createProjectFolder, PROJECT_FOLDER_PARENT, projectFolderSlug } from "@/lib/projectFolder";
 import type { LastSandboxRepo } from "@/lib/repoPreferences";
 import { deriveRepoName, sandboxRepoProblem } from "@/lib/sandboxRepositories";
+import { useAvailableAgents } from "@/hooks/useAvailableAgents";
+import { selectableSessionAgents } from "@/lib/agentGrouping";
+import { ProjectAgentPicker } from "./ProjectAgentPicker";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { joinPath } from "./WorkspacePicker";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
@@ -191,6 +195,15 @@ function friendlyCloneError(error: unknown): string {
   return "The repository couldn’t be cloned. Check the details and try again.";
 }
 
+// Discover agents only while the creation dialog is mounted.
+function NewProjectAgentPicker(
+  props: Omit<React.ComponentProps<typeof ProjectAgentPicker>, "agentList">,
+) {
+  const { data: agents } = useAvailableAgents();
+  const agentList = useMemo(() => selectableSessionAgents(agents ?? []), [agents]);
+  return <ProjectAgentPicker {...props} agentList={agentList} />;
+}
+
 const NO_COMMANDS: PaletteCommand[] = [];
 
 export interface CreatedProject {
@@ -261,6 +274,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   const [repositorySubmitting, setRepositorySubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [runtimeIssue, setRuntimeIssue] = useState<FactoryRuntimeConfigIssue | null>(null);
+  const [agentId, setAgentId] = useState<string | null>(null);
   const [factoryEnabledChoice, setFactoryEnabledChoice] = useState<boolean | null>(null);
   const [factoryProject, setFactoryProject] = useState<Project | null>(null);
   const [factorySubmitting, setFactorySubmitting] = useState(false);
@@ -511,6 +525,7 @@ export const NewProjectButton = memo(function NewProjectButton({
     }
 
     const config: ProjectConfig = {};
+    if (agentId) config.agent_id = agentId;
     if (icon) config.icon = icon;
     if (runsOnSandbox) {
       config.host_id = SANDBOX_HOST_CHOICE;
@@ -579,6 +594,7 @@ export const NewProjectButton = memo(function NewProjectButton({
       return;
     submissionGeneration.current += 1;
     setName("");
+    setAgentId(null);
     setFactoryEnabledChoice(null);
     setFactoryProject(null);
     setIcon(undefined);
@@ -649,8 +665,11 @@ export const NewProjectButton = memo(function NewProjectButton({
       }}
     >
       <DialogContent
-        className="sm:max-w-lg"
+        className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
         onClick={(e) => e.stopPropagation()}
+        onInteractOutside={(event) => {
+          if (isInsidePopper(event.target)) event.preventDefault();
+        }}
         // emoji-mart preventDefaults the pointer event, so Radix's own
         // outside-dismissal never fires for clicks elsewhere in the modal.
         // Catch them in the capture phase and close the picker ourselves,
@@ -977,6 +996,24 @@ export const NewProjectButton = memo(function NewProjectButton({
               </CollapsibleContent>
             </Collapsible>
           )}
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-sm">
+              <div className="font-medium">Project Default</div>
+              <p className="text-muted-foreground">
+                {factoryAvailable && factoryEnabled
+                  ? "Agent for new sessions and the first Factory Lead."
+                  : "Agent for new sessions."}
+              </p>
+            </div>
+            <div className="min-w-0 w-1/2 shrink-0">
+              <NewProjectAgentPicker
+                agentId={agentId}
+                onChange={setAgentId}
+                host={onlineHosts.find((host) => host.host_id === hostTarget) ?? null}
+                sandboxSelected={runsOnSandbox}
+              />
+            </div>
+          </div>
           {factoryAvailable && (
             <FactoryOptInControl
               owner

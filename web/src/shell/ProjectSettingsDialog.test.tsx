@@ -103,7 +103,7 @@ const projectGet = vi.fn<() => Promise<Project>>();
 const projectPatch = vi.fn<(id: string, config: ProjectConfig) => Promise<Project>>();
 const projectPost = vi.fn<(name: string) => Promise<Project>>();
 
-function renderDialog(projectId: string | null = "p_1") {
+function renderDialog(projectId: string | null = "p_1", fromFactoryRules = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -111,6 +111,7 @@ function renderDialog(projectId: string | null = "p_1") {
         <ProjectSettingsDialog
           open
           onOpenChange={vi.fn()}
+          fromFactoryRules={fromFactoryRules}
           projectId={projectId}
           projectName="Work"
         />
@@ -1221,6 +1222,24 @@ describe("ProjectSettingsDialog", () => {
       );
     },
   );
+
+  it("edits the saved Project Default from Factory Rules independently of the last start", async () => {
+    factoryEnabledMock.value = true;
+    availableAgentsMock.mockReturnValue({ data: [pickerAgent(), claudeAgent()] });
+    const config = { agent_id: "ag_claude", host_id: "h1", workspace: "/repo", icon: "🌱" };
+    projectGet.mockResolvedValue({ id: "p_1", name: "Work", config });
+    writeProjectLaunchDefaults("p_1", { agentId: "ag_1", hostId: "h2" }, config);
+    renderDialog("p_1", true);
+    const picker = screen.getByTestId("new-chat-landing-agent-select");
+    await waitFor(() => expect(picker).toHaveTextContent("Claude Code"));
+    fireEvent.pointerDown(picker, { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-custom-agents"));
+    fireEvent.click(screen.getByTestId("new-chat-landing-agent-ag_1"));
+    fireEvent.click(screen.getByTestId("project-settings-save"));
+    await waitFor(() =>
+      expect(projectPatch).toHaveBeenCalledWith("p_1", { ...config, agent_id: "ag_1" }),
+    );
+  });
 
   // The project's last start (remembered in this browser) fills the fields, so
   // the dialog shows what the project's next session opens with.

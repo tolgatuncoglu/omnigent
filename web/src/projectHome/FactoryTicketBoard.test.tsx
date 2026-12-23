@@ -12996,8 +12996,10 @@ describe("Config contents", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       if (owner) {
         select("Advanced");
+        expect(within(rules).getByText(/Choose the Project Default agent/)).toBeVisible();
         fireEvent.click(within(rules).getByRole("button", { name: "Session defaults…" }));
         const settings = await screen.findByRole("dialog", { name: "Project settings" });
+        expect(within(settings).getByText("Project Default")).toBeVisible();
         expect(within(settings).getByTestId("project-settings-host")).toBeVisible();
         fireEvent.keyDown(settings, { key: "Escape" });
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
