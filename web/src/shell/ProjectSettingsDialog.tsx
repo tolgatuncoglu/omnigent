@@ -153,6 +153,8 @@ export function ProjectSettingsDialog({
   // alongside the worktree default, but kept independent so it survives toggling.
   const [baseBranch, setBaseBranch] = useState("");
   const [agentId, setAgentId] = useState<string | null>(null);
+  // A last-session prefill can differ from the saved agent without a picker edit.
+  const [agentEdited, setAgentEdited] = useState(false);
   const [permissionMode, setPermissionMode] = useState(NONE);
   // Default model for new sessions, only meaningful when the default agent is
   // a native harness with a model choice; NONE stores no default (unset key).
@@ -239,6 +241,7 @@ export function ProjectSettingsDialog({
     setUseWorktree(c.use_worktree ?? readAlwaysUseWorktree());
     setBaseBranch(c.base_branch ?? "");
     setAgentId(c.agent_id ?? null);
+    setAgentEdited(false);
     setPermissionMode(c.permission_mode ?? NONE);
     setModel(c.model ?? NONE);
     // The server stores config untyped, so ignore a malformed effort.
@@ -384,6 +387,12 @@ export function ProjectSettingsDialog({
   // composer refuses to show — and then silently substitutes another for.
   const agentList = useMemo(() => selectableSessionAgents(agents ?? []), [agents]);
   const selectedAgent = agentList.find((a) => a.id === agentId) ?? null;
+  const storedAgentId = stored?.agent_id ?? null;
+  const agentDiffers = agentId !== storedAgentId;
+  const storedAgentLabel =
+    agentList.find((agent) => agent.id === storedAgentId)?.display_name ??
+    storedAgentId ??
+    "Automatic";
   const supportsProjectModes =
     factoryEnabled && info !== "loading" && info.factory_project_permission_modes === true;
   const permissionModes = supportsProjectModes ? identityPermissionModes(stored?.harness) : [];
@@ -656,10 +665,19 @@ export function ProjectSettingsDialog({
                   setModel(NONE);
                   setEffort(NONE);
                 }
+                setAgentEdited(true);
                 setAgentId(next);
               }}
             />
           </Field>
+
+          {agentDiffers && !isLoading && !loadFailed && (
+            <p className="text-muted-foreground text-sm">
+              Saved Project Default: {storedAgentLabel}.{" "}
+              {isFeatureEnabled(info, "factory") &&
+                "Factory uses the saved default until you save changes."}
+            </p>
+          )}
 
           {permissionModes.length > 0 && (
             <Field
@@ -767,7 +785,7 @@ export function ProjectSettingsDialog({
           {projectId !== null && (
             <FactoryOptInField
               projectId={projectId}
-              agentUnsaved={agentId !== (stored?.agent_id ?? null)}
+              agentUnsaved={agentEdited && agentDiffers}
               onOpenLead={closeForLead}
               onEnabledChange={reportFactoryEnabled}
               onPendingChange={setFactoryPending}

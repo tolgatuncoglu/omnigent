@@ -4,10 +4,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CreateScheduledTaskDialog } from "@/components/scheduled/CreateScheduledTaskDialog";
 import factorySlackManager from "@/components/scheduled/__fixtures__/factorySlackManager.json";
 import { SCHEDULED_TASKS_KEY, useScheduledTask } from "@/hooks/useScheduledTasks";
+import {
+  clearProjectLaunchDefaults,
+  writeProjectLaunchDefaults,
+} from "@/lib/projectLaunchPreferences";
 import { ProjectSettingsDialog } from "@/shell/ProjectSettingsDialog";
 import { SidebarDataProvider } from "@/hooks/useSidebarData";
 import { TaskDetailPage } from "@/pages/TaskDetailPage";
@@ -582,31 +586,52 @@ function SettingsView() {
   );
 }
 
-it("requires saving the Project Default before enabling Factory", async () => {
-  const server = serve({
-    enabled: false,
-    config: { host_id: "host-1", workspace: "/work/repo", agent_id: "saved-agent" },
-  });
-  await resolveIdentity();
-  mount(
-    <SidebarDataProvider identityReady={false}>
-      <ProjectSettingsDialog
-        open
-        onOpenChange={() => undefined}
-        projectId={PROJECT_ID}
-        projectName="Payments"
-      />
-    </SidebarDataProvider>,
-  );
-  const toggle = await screen.findByRole("switch", { name: "Factory" });
-  const clear = await screen.findByRole("button", { name: "Clear" });
-  await waitFor(() => expect(toggle).toBeEnabled());
-  fireEvent.click(clear);
-  expect(toggle).toBeDisabled();
-  expect(screen.getByText(/Save the Project Default/)).toBeVisible();
-  fireEvent.click(toggle);
-  expect(server.requests).not.toContain(`PUT ${PROJECT}/factory`);
-});
+it.each([false, true])(
+  "checks edits to the Project Default before enabling Factory (clear: %s)",
+  async (clearAgent) => {
+    const config = {
+      host_id: "host-1",
+      workspace: "/work/repo",
+      agent_id: "saved-agent",
+      factory: { enabled: false },
+    };
+    const server = serve({ enabled: false, config });
+    onTestFinished(() => clearProjectLaunchDefaults(PROJECT_ID));
+    writeProjectLaunchDefaults(
+      PROJECT_ID,
+      { agentId: "intake-agent", workspace: "/other", hostId: "intake-host" },
+      config,
+    );
+    await resolveIdentity();
+    mount(
+      <SidebarDataProvider identityReady={false}>
+        <ProjectSettingsDialog
+          open
+          onOpenChange={() => undefined}
+          projectId={PROJECT_ID}
+          projectName="Payments"
+        />
+      </SidebarDataProvider>,
+    );
+    const toggle = await screen.findByRole("switch", { name: "Factory" });
+    const picker = screen.getByTestId("new-chat-landing-agent-select");
+    await waitFor(() => expect(picker).toHaveTextContent(/intake/i));
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.getByText(/Saved Project Default: saved-agent/)).toBeVisible();
+    if (!clearAgent) {
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle).toBeChecked());
+      expect(server.requests).toContain(`PUT ${PROJECT}/factory`);
+      expect(server.requests).not.toContain(`PATCH ${PROJECT}`);
+      return;
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(/Save the Project Default/)).toBeVisible();
+    fireEvent.click(toggle);
+    expect(server.requests).not.toContain(`PUT ${PROJECT}/factory`);
+  },
+);
 
 it("requires connected-host runtime defaults before enabling Factory", async () => {
   const server = serve({ enabled: false, config: { host_id: "host-1" } });
