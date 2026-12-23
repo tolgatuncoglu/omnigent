@@ -1117,6 +1117,7 @@ function FactoryProjectHome({
       )}
       {rulesDialog === "settings" && settings.data.beta_available === true && owner && (
         <ProjectSettingsDialog
+          fromFactoryRules
           open
           projectId={projectId}
           projectName={projectName}

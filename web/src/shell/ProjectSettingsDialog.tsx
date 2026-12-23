@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
   Dialog,
   DialogContent,
@@ -44,7 +43,6 @@ import {
   type FactoryRuntimeConfigIssue,
 } from "@/lib/factoryRuntimeConfig";
 import { factoryKeys } from "@/lib/factoryApi";
-import { isNativeCodingAgent } from "@/lib/nativeCodingAgents";
 import type { ProjectConfig } from "@/lib/projectsApi";
 import {
   clearProjectLaunchDefaults,
@@ -52,7 +50,8 @@ import {
   readProjectLaunchDefaults,
 } from "@/lib/projectLaunchPreferences";
 import { shouldGuardDialogDismiss } from "@/lib/dialogDismissGuard";
-import { AgentHarnessPicker, ConnectHostDialog } from "./NewChatDialog";
+import { ProjectAgentPicker } from "./ProjectAgentPicker";
+import { ConnectHostDialog } from "./NewChatDialog";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
 
 const NONE = "__none__";
@@ -93,6 +92,7 @@ export function ProjectSettingsDialog({
   onOpenChange,
   projectId,
   projectName,
+  fromFactoryRules = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -100,6 +100,7 @@ export function ProjectSettingsDialog({
    *  save — a row is created under `projectName` so its config can be stored). */
   projectId: string | null;
   projectName: string;
+  fromFactoryRules?: boolean;
 }) {
   // A label-only folder has no row to read; its config starts empty and the
   // save promotes it. Fetch only runs for a first-class project.
@@ -110,14 +111,15 @@ export function ProjectSettingsDialog({
   // fetch succeeds. A label-only folder (no id) has nothing to load, so it's
   // never in this state.
   const loadFailed = projectId !== null && isError;
-  // The project's last start fills the fields, as it does the composer, until
+  // Factory Rules edits the saved defaults directly. Elsewhere,
+  // the project's last start fills the fields, as it does the composer, until
   // the stored settings are edited after it; saving makes it the stored settings.
   const launch = useMemo(
     () =>
-      open && projectId !== null && stored !== undefined
+      open && !fromFactoryRules && projectId !== null && stored !== undefined
         ? readProjectLaunchDefaults(projectId, stored)
         : null,
-    [open, projectId, stored],
+    [open, fromFactoryRules, projectId, stored],
   );
   const queryClient = useQueryClient();
   const updateConfig = useUpdateProjectConfig();
@@ -151,6 +153,8 @@ export function ProjectSettingsDialog({
   // alongside the worktree default, but kept independent so it survives toggling.
   const [baseBranch, setBaseBranch] = useState("");
   const [agentId, setAgentId] = useState<string | null>(null);
+  // A last-session prefill can differ from the saved agent without a picker edit.
+  const [agentEdited, setAgentEdited] = useState(false);
   const [permissionMode, setPermissionMode] = useState(NONE);
   // Default model for new sessions, only meaningful when the default agent is
   // a native harness with a model choice; NONE stores no default (unset key).
@@ -237,6 +241,7 @@ export function ProjectSettingsDialog({
     setUseWorktree(c.use_worktree ?? readAlwaysUseWorktree());
     setBaseBranch(c.base_branch ?? "");
     setAgentId(c.agent_id ?? null);
+    setAgentEdited(false);
     setPermissionMode(c.permission_mode ?? NONE);
     setModel(c.model ?? NONE);
     // The server stores config untyped, so ignore a malformed effort.
@@ -381,16 +386,19 @@ export function ProjectSettingsDialog({
   // surfaces must offer the SAME set, or a project could pin a default the
   // composer refuses to show — and then silently substitutes another for.
   const agentList = useMemo(() => selectableSessionAgents(agents ?? []), [agents]);
-  const harnessEntries = useMemo(() => agentList.filter(isNativeCodingAgent), [agentList]);
-  const agentEntries = useMemo(() => agentList.filter((a) => !isNativeCodingAgent(a)), [agentList]);
   const selectedAgent = agentList.find((a) => a.id === agentId) ?? null;
+  const storedAgentId = stored?.agent_id ?? null;
+  const agentDiffers = agentId !== storedAgentId;
+  const storedAgentLabel =
+    agentList.find((agent) => agent.id === storedAgentId)?.display_name ??
+    storedAgentId ??
+    "Automatic";
   const supportsProjectModes =
     factoryEnabled && info !== "loading" && info.factory_project_permission_modes === true;
   const permissionModes = supportsProjectModes ? identityPermissionModes(stored?.harness) : [];
   const modeUnavailable =
     permissionMode !== NONE && !permissionModes.some(({ value }) => value === permissionMode);
   const modeEdited = supportsProjectModes && permissionMode !== (stored?.permission_mode ?? NONE);
-  const agentLabel = selectedAgent ? selectedAgent.display_name : "No default";
   // Like the composer, fall back to the stored agent when the last start's agent
   // no longer exists, while the field still holds it.
   const launchAgentGone =
@@ -638,76 +646,38 @@ export function ProjectSettingsDialog({
             </Field>
           )}
 
-          <Field label="Agent" hint="Default agent / harness for new sessions">
-            <div className="flex flex-col items-end gap-1" data-testid="project-settings-agent">
-              <AgentHarnessPicker
-                agentEntries={agentEntries}
-                harnessEntries={harnessEntries}
-                effectiveAgentId={agentId}
-                agentLabel={agentLabel}
-                hasAgents={agentList.length > 0}
-                host={warningHost}
-                onSelectAgent={(a) => {
-                  // A model default belongs to the picked harness's vocab —
-                  // don't carry an alias onto a different agent.
-                  if (a.id !== agentId) {
-                    setModel(NONE);
-                    setEffort(NONE);
-                  }
-                  setAgentId(a.id);
-                }}
-                pendingAgent={null}
-                pendingAgentId="__unused_pending_agent__"
-                onSelectPending={() => {}}
-                // No interactive create flow here, so hide the "Create custom
-                // agent" action and leave the handler inert.
-                onCreateCustomAgent={() => {}}
-                allowCreateCustomAgent={false}
-                sandboxSelected={hostId === SANDBOX_HOST_CHOICE}
-                // Modal so the menu establishes its own scroll context and can
-                // scroll inside the Dialog's scroll-lock (a non-modal dropdown
-                // portals outside that lock and can't scroll). The dismiss
-                // guard on DialogContent keeps this modal dropdown's own close
-                // from bubbling up and closing the settings dialog.
-                dropdownModal
-                onOpenChange={onDropdownOpenChange}
-                // Bound the menu height so it scrolls inside the modal instead
-                // of running off the bottom; fixed width matches the composer.
-                contentClassName="max-h-80 w-80"
-                contentAlign="end"
-                // Fill the field column and match the sibling <Select> triggers
-                // (full width, bordered, h-8) so the control right-aligns with
-                // the host / effort dropdowns instead of floating mid-row.
-                triggerClassName="h-8 w-full justify-between rounded-md border border-input bg-transparent px-3 text-foreground hover:bg-transparent hover:text-foreground"
-                triggerLabelClassName="max-w-none flex-1 text-ui"
-                triggerIcon={
-                  selectedAgent ? (
-                    <span
-                      className="flex size-4 shrink-0 items-center justify-center"
-                      data-testid="project-settings-agent-icon"
-                    >
-                      <ComposerAgentIcon agent={selectedAgent} />
-                    </span>
-                  ) : undefined
+          <Field
+            label="Project Default"
+            hint={
+              isFeatureEnabled(info, "factory")
+                ? "Agent for new sessions. New Factory roles copy a named default. Those copies, role overrides and running sessions stay unchanged."
+                : "Default agent for new sessions."
+            }
+          >
+            <ProjectAgentPicker
+              agentList={agentList}
+              agentId={agentId}
+              host={warningHost}
+              sandboxSelected={hostId === SANDBOX_HOST_CHOICE}
+              onOpenChange={onDropdownOpenChange}
+              onChange={(next) => {
+                if (next !== agentId) {
+                  setModel(NONE);
+                  setEffort(NONE);
                 }
-              />
-              {agentId && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-auto p-0 text-muted-foreground text-sm hover:bg-transparent"
-                  onClick={() => {
-                    setAgentId(null);
-                    setModel(NONE);
-                    setEffort(NONE);
-                  }}
-                >
-                  Clear
-                </Button>
-              )}
-            </div>
+                setAgentEdited(true);
+                setAgentId(next);
+              }}
+            />
           </Field>
+
+          {agentDiffers && !isLoading && !loadFailed && (
+            <p className="text-muted-foreground text-sm">
+              Saved Project Default: {storedAgentLabel}.{" "}
+              {isFeatureEnabled(info, "factory") &&
+                "Factory uses the saved default until you save changes."}
+            </p>
+          )}
 
           {permissionModes.length > 0 && (
             <Field
@@ -815,6 +785,7 @@ export function ProjectSettingsDialog({
           {projectId !== null && (
             <FactoryOptInField
               projectId={projectId}
+              agentUnsaved={agentEdited && agentDiffers}
               onOpenLead={closeForLead}
               onEnabledChange={reportFactoryEnabled}
               onPendingChange={setFactoryPending}

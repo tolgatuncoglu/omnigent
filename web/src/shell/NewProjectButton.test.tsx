@@ -30,6 +30,22 @@ vi.mock("@/lib/CapabilitiesContext", async (importOriginal) => ({
   useServerInfo: () => mocks.serverInfo,
 }));
 
+vi.mock("@/hooks/useAvailableAgents", () => ({
+  useAvailableAgents: () => ({
+    data: [
+      {
+        id: "ag_codex",
+        name: "codex-native-ui",
+        display_name: "Codex",
+        harness: "codex-native",
+        skills: [],
+        description: null,
+      },
+    ],
+  }),
+  prefetchAvailableAgentDetails: vi.fn(),
+}));
+
 vi.mock("@/hooks/useConversations", () => ({
   useCreateProject: () => ({
     mutate: mocks.createProject,
@@ -954,6 +970,11 @@ describe("Factory during project creation", () => {
 
   it("turns Factory on once after the project is created", async () => {
     offerFactory();
+    const picker = screen.getByTestId("new-chat-landing-agent-select");
+    expect(picker).toHaveTextContent("Automatic");
+    fireEvent.pointerDown(picker, { button: 0 });
+    fireEvent.click(screen.getByTestId("new-chat-landing-agent-ag_codex"));
+    expect(picker).toHaveTextContent("Codex");
     fireEvent.click(screen.getByTestId("new-project-confirm"));
     await waitFor(() =>
       expect(mocks.onCreated).toHaveBeenCalledWith("Garden", { id: "new-project", factory: true }),
@@ -961,11 +982,12 @@ describe("Factory during project creation", () => {
     expect(mocks.createProject).toHaveBeenCalledTimes(1);
     expect(mocks.createProject).toHaveBeenCalledWith(
       expect.objectContaining({
-        config: { host_id: "host_1", workspace: "/work/repo" },
+        config: { agent_id: "ag_codex", host_id: "host_1", workspace: "/work/repo" },
         factoryEnabled: true,
       }),
       expect.any(Object),
     );
+    expect(mocks.createProject).toHaveBeenCalledBefore(mocks.setFactoryEnabled);
     expect(mocks.setFactoryEnabled).toHaveBeenCalledExactlyOnceWith("new-project", true);
     expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
   });

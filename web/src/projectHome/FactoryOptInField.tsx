@@ -74,6 +74,7 @@ export function FactoryOptInControl({
 export function FactoryOptInField({
   projectId,
   onEnabledChange,
+  agentUnsaved,
   onPendingChange,
   onOpenLead,
   disabled = false,
@@ -81,6 +82,7 @@ export function FactoryOptInField({
   projectId: string;
   onEnabledChange?: (enabled: boolean) => void;
   onOpenLead?: () => boolean;
+  agentUnsaved?: boolean;
   onPendingChange?: (pending: boolean) => void;
   disabled?: boolean;
 }) {
@@ -94,6 +96,7 @@ export function FactoryOptInField({
       onOpenLead={onOpenLead}
       projectId={projectId}
       onEnabledChange={onEnabledChange}
+      agentUnsaved={agentUnsaved}
       onPendingChange={onPendingChange}
       disabled={disabled}
     />
@@ -104,6 +107,7 @@ function OwnerFactorySwitch({
   projectName,
   projectId,
   onEnabledChange,
+  agentUnsaved,
   onPendingChange,
   onOpenLead,
   disabled,
@@ -111,6 +115,7 @@ function OwnerFactorySwitch({
   projectId: string;
   onEnabledChange?: (enabled: boolean) => void;
   onOpenLead?: () => boolean;
+  agentUnsaved?: boolean;
   onPendingChange?: (pending: boolean) => void;
   disabled: boolean;
   projectName: string;
@@ -191,9 +196,20 @@ function OwnerFactorySwitch({
       <FactoryOptInControl
         owner
         checked={enabled}
-        disabled={disabled || settings.isPending || settings.isError || toggle.isPending}
+        disabled={
+          disabled ||
+          (!enabled && agentUnsaved) ||
+          settings.isPending ||
+          settings.isError ||
+          toggle.isPending
+        }
         onCheckedChange={changeEnabled}
       />
+      {!enabled && agentUnsaved && (
+        <p className="text-muted-foreground">
+          Save the Project Default, then reopen Project settings to turn on Factory.
+        </p>
+      )}
       {settings.isError && (
         <Button type="button" size="sm" variant="outline" onClick={() => void settings.refetch()}>
           Try again
