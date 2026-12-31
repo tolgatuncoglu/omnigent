@@ -93,14 +93,19 @@ prevented. The checks below only see changes inside one monitored review
 directory, not the whole filesystem. That directory is an integrity
 mechanism, not extra review context. Before dispatching the reviewer:
 1. Create a fresh, empty review directory outside every worktree
-   (`sys_os_shell("mktemp -d -t polly-review-<task_id>")`) and put the
-   step-1 snapshot there as its only file: write it there directly, or copy
-   a supplied diff file in. Record the snapshot's base and head SHAs.
+   (`sys_os_shell('mktemp -d "${TMPDIR:-/tmp}/polly-review-<task_id>.XXXXXXXX"')`)
+   and put the step-1 snapshot there as its only file: write it there
+   directly, or copy a supplied diff file in. Record the snapshot's base and
+   head SHAs.
 2. Record the directory's baseline manifest, which covers the snapshot's
-   digest: `sys_os_shell("find <dir> -type f -exec shasum -a 256 {} + | sort")`.
-   It must list exactly the one snapshot file. If you can't build that
-   baseline, don't dispatch: a review Polly can't observe is invalid. Fix
-   the directory or escalate.
+   digest:
+   `sys_os_shell("set -o pipefail; find <dir> -type f -exec shasum -a 256 {} + | sort")`.
+   It must list exactly the one snapshot file. A non-zero exit, or an empty
+   manifest while files exist, is a failed baseline. The manifest covers
+   regular files only, so changes to symbolic links or empty directories
+   aren't detected; any known reviewer edit still voids the review. If you
+   can't build that baseline, don't dispatch: a review Polly can't observe
+   is invalid. Fix the directory or escalate.
 3. The reviewer still gets only the snapshot's absolute path and the
    contract. Add one line to its `input`: work only inside that directory,
    use only the snapshot and contract as evidence, and change nothing.
