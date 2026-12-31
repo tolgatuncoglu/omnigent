@@ -173,6 +173,7 @@ def test_optional_bench_capabilities_default_to_unknown() -> None:
         "shell_tool_prompt": None,
         "instruction_delivery": "unknown",
         "workspace_file_mentions": None,
+        "subscription_quota": None,
     }
 
 
@@ -206,6 +207,12 @@ def test_community_capabilities_cannot_override_builtin() -> None:
 def test_catalog_rows_include_capabilities() -> None:
     rows = harness_catalog()
     caps = harness_capabilities()
+    assert {name for name, cap in caps.items() if cap.as_dict().get("subscription_quota")} == {
+        "claude-native",
+        "claude-sdk",
+        "codex-native",
+        "codex",
+    }
     for row in rows:
         if row["id"] in caps:
             assert "capabilities" in row, row["id"]

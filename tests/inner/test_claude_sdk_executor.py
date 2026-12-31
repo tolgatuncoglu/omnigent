@@ -6586,6 +6586,7 @@ async def test_result_message_usage_populates_turn_complete_usage(
     from claude_agent_sdk.types import (
         ClaudeAgentOptions as SDKClaudeAgentOptions,
     )
+    from claude_agent_sdk.types import RateLimitEvent, RateLimitInfo
     from claude_agent_sdk.types import ResultMessage as SDKResultMessage
     from claude_agent_sdk.types import StreamEvent as SDKStreamEvent
     from claude_agent_sdk.types import SystemMessage as SDKSystemMessage
@@ -6622,7 +6623,20 @@ async def test_result_message_usage_populates_turn_complete_usage(
         StreamEvent = SDKStreamEvent
         ResultMessage = SDKResultMessage
         ClaudeAgentOptions = SDKClaudeAgentOptions
-        messages = [sdk_result]
+        messages = [
+            RateLimitEvent(
+                rate_limit_info=RateLimitInfo(
+                    status="allowed",
+                    rate_limit_type="five_hour",
+                    utilization=0.375,
+                    resets_at=2_000_000_000,
+                    raw={"extra": "private"},
+                ),
+                uuid="event",
+                session_id="s1",
+            ),
+            sdk_result,
+        ]
 
         class ClaudeSDKClient(_SDKClient):
             async def set_model(self, _model):
@@ -6742,6 +6756,9 @@ async def test_result_message_usage_populates_turn_complete_usage(
         "the first turn."
     )
 
+    assert turn.usage.get("quota_windows") == [
+        {"minutes": 300, "used_percent": 37.5, "resets_at": 2_000_000_000}
+    ]
     # input_tokens / output_tokens must come through from ResultMessage.usage
     assert turn.usage["input_tokens"] == 500, (
         f"input_tokens {turn.usage['input_tokens']} != 500 — "
@@ -8638,7 +8655,8 @@ async def test_enqueue_session_message_returns_false_without_queuing() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("scripted_sdk_cli")
-async def test_terminal_error_carries_observed_usage() -> None:
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_terminal_error_carries_observed_usage(rejected: bool) -> None:
     """A terminal-error turn still reports the usage it observed mid-turn.
 
     A turn can fail AFTER the model call started — the stream dies and the
@@ -8657,6 +8675,7 @@ async def test_terminal_error_carries_observed_usage() -> None:
     from claude_agent_sdk.types import (
         ClaudeAgentOptions as SDKClaudeAgentOptions,
     )
+    from claude_agent_sdk.types import RateLimitEvent, RateLimitInfo
     from claude_agent_sdk.types import ResultMessage as SDKResultMessage
     from claude_agent_sdk.types import StreamEvent as SDKStreamEvent
 
@@ -8685,7 +8704,7 @@ async def test_terminal_error_carries_observed_usage() -> None:
     sdk_result = SDKResultMessage(
         subtype="success",
         session_id="s1",
-        result="authentication failed",
+        result="quota exhausted" if rejected else "authentication failed",
         total_cost_usd=0.0,
         duration_ms=10,
         duration_api_ms=8,
@@ -8701,7 +8720,16 @@ async def test_terminal_error_carries_observed_usage() -> None:
         StreamEvent = SDKStreamEvent
         ResultMessage = SDKResultMessage
         ClaudeAgentOptions = SDKClaudeAgentOptions
-        messages = [message_start, sdk_result]
+        messages = [
+            RateLimitEvent(
+                rate_limit_info=RateLimitInfo(status="rejected", resets_at=2_000_000_000),
+                uuid="limit",
+                session_id="s1",
+            )
+            if rejected
+            else message_start,
+            sdk_result,
+        ]
 
         class ClaudeSDKClient(_SDKClient):
             async def receive_response(self):
@@ -8724,6 +8752,9 @@ async def test_terminal_error_carries_observed_usage() -> None:
     assert errors[0].runtime_connection is not None
     assert errors[0].runtime_connection.harness == "claude-sdk"
     usage = errors[0].usage
+    if rejected:
+        assert usage == {"quota_windows": [{"resets_at": 2_000_000_000}]}
+        return
     assert usage is not None, (
         "ExecutorError.usage is None — the observed message_start usage was "
         "discarded on the terminal-error path, so the context meter freezes."

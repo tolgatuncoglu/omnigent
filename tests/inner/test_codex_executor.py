@@ -2357,6 +2357,21 @@ class TestCodexExecutor(unittest.TestCase):
                 await asyncio.sleep(0.01)
                 session._events.put_nowait(
                     {
+                        "method": "account/rateLimits/updated",
+                        "params": {
+                            "rateLimits": {
+                                "primary": {
+                                    "usedPercent": 25,
+                                    "windowDurationMins": 300,
+                                    "resetsAt": 2_000_000_000,
+                                },
+                                "secondary": {"usedPercent": True},
+                            }
+                        },
+                    }
+                )
+                session._events.put_nowait(
+                    {
                         "method": "thread/tokenUsage/updated",
                         "params": {
                             "threadId": "thread-1",
@@ -2411,6 +2426,9 @@ class TestCodexExecutor(unittest.TestCase):
                     "output_tokens": 25,
                     "total_tokens": 125,
                     "context_tokens": 125,
+                    "quota_windows": [
+                        {"minutes": 300, "used_percent": 25, "resets_at": 2_000_000_000}
+                    ],
                     "model": "gpt-5.4-mini",
                 },
             )
@@ -3250,6 +3268,12 @@ async def test_run_turn_turn_failed_emits_retryable_executor_error() -> None:
     session.thread_id = "thread-1"
     session._request = AsyncMock(return_value={"result": {"turn": {"id": "turn-1"}}})
 
+    await session._events.put(
+        {
+            "method": "account/rateLimits/updated",
+            "params": {"rateLimits": {"primary": {"usedPercent": 100}}},
+        }
+    )
     # ``turnId`` must be set in ``params`` so the startup drain at
     # codex_executor.py:550 preserves the event for the main loop —
     # real codex frames carry it alongside the nested ``turn.id``.
@@ -3283,6 +3307,7 @@ async def test_run_turn_turn_failed_emits_retryable_executor_error() -> None:
         f"Expected exactly 1 ExecutorError on turn/failed, got {len(error_events)}: {events}"
     )
     assert error_events[0].retryable is True
+    assert error_events[0].usage == {"quota_windows": [{"used_percent": 100}]}
     assert "bash exit 127" in error_events[0].message
 
 

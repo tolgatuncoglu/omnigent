@@ -22,11 +22,12 @@ import { sessionRoutingHostId, setSessionHost, setSessionParent } from "./sessio
 import { backgroundSessionTitlesRequestHeaders } from "./backgroundSessionTitlesPreferences";
 import { browserAgentToolsRequestHeaders } from "@/components/BrowserPane/agentTools/preferences";
 import { timezoneRequestHeaders } from "./timezones";
-import { parseBackgroundTasks } from "./sse";
+import { parseBackgroundTasks, parseQuotaWindows } from "./sse";
 import { muteReadMarker, reconcileMuteLabel } from "./sessionMute";
 import type {
   BackgroundTaskInfo,
   ModelUsage,
+  QuotaWindow,
   NativeModelOption,
   NestedSessionItem,
   PendingInput,
@@ -225,6 +226,7 @@ interface SessionResponseWire {
    * `total_cost_usd`). Absent/`null` when no per-model usage was recorded.
    */
   usage_by_model?: Record<string, ModelUsageWire> | null;
+  quota_windows?: unknown;
   last_task_error?: {
     code: string;
     message: string;
@@ -424,6 +426,7 @@ function sessionFromWire(wire: SessionResponseWire): Session {
     totalCostUsd: wire.total_cost_usd,
     costHidden: wire.cost_hidden === true,
     usageByModel: usageByModelFromWire(wire.usage_by_model),
+    quotaWindows: parseQuotaWindows(wire.quota_windows),
     lastTaskError: wire.last_task_error,
     pendingElicitations: wire.pending_elicitations ?? [],
     pendingInputs: pendingInputsFromWire(wire.pending_inputs),
@@ -1918,6 +1921,7 @@ export interface SessionUsageSnapshot {
   totalCostUsd: number | null;
   costHidden: boolean;
   usageByModel: Record<string, ModelUsage> | null;
+  quotaWindows?: QuotaWindow[];
 }
 
 /** Read usage outside the shared metadata query; ignore unrelated snapshot fields. */
@@ -1937,13 +1941,17 @@ export async function getSessionUsage(
   );
   const wire =
     await readJsonOrThrow<
-      Pick<SessionResponseWire, "id" | "total_cost_usd" | "cost_hidden" | "usage_by_model">
+      Pick<
+        SessionResponseWire,
+        "id" | "total_cost_usd" | "cost_hidden" | "usage_by_model" | "quota_windows"
+      >
     >(res);
   return {
     id: wire.id,
     totalCostUsd: wire.total_cost_usd ?? null,
     costHidden: wire.cost_hidden === true,
     usageByModel: usageByModelFromWire(wire.usage_by_model),
+    quotaWindows: parseQuotaWindows(wire.quota_windows),
   };
 }
 

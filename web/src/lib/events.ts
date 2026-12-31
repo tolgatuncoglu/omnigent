@@ -19,6 +19,7 @@ import type {
   ErrorInfo,
   FileEditRequest,
   ModelUsage,
+  QuotaWindow,
   RememberScope,
   Response,
   SandboxLaunchStage,
@@ -609,6 +610,7 @@ export interface SessionUsageEvent {
   totalCostUsd?: number;
   costHidden?: true;
   usageByModel?: Record<string, ModelUsage>;
+  quotaWindows?: QuotaWindow[];
 }
 
 /**

@@ -1809,6 +1809,7 @@ describe("getSessionUsage", () => {
       mockJsonResponse({
         id: "conv with space",
         total_cost_usd: 3.5,
+        quota_windows: [{ minutes: 300, used_percent: 0, resets_at: 2000000000 }],
         usage_by_model: {
           "model-a": { input_tokens: 10, total_cost_usd: 1 },
           "model-b": { output_tokens: 20, total_cost_usd: 2.5 },
@@ -1827,6 +1828,7 @@ describe("getSessionUsage", () => {
     expect(usage).toEqual({
       id: "conv with space",
       totalCostUsd: 3.5,
+      quotaWindows: [{ minutes: 300, usedPercent: 0, resetsAt: 2000000000 }],
       costHidden: false,
       usageByModel: {
         "model-a": {

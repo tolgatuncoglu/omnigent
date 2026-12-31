@@ -487,6 +487,12 @@ async def test_only_the_session_owner_sees_a_browser_actions_bound_device(
 
     async def subscribe(*_args: Any, **_kwargs: Any):
         yield {"type": "session.heartbeat"}
+        yield {
+            "type": "session.usage",
+            "conversation_id": "conv_bound",
+            "quota_windows": [{"used_percent": 40}],
+            "total_cost_usd": 1,
+        }
         yield action
         yield {**action, "action_id": "baction_2"}
 
@@ -500,7 +506,9 @@ async def test_only_the_session_owner_sees_a_browser_actions_bound_device(
     request: Any = object()
     frames = [
         frame
-        async for frame in _stream_live_events(request, "conv_bound", viewer_owns_session=owns)
+        async for frame in _stream_live_events(
+            request, "conv_bound", viewer_owns_session=owns, show_quota=owner
+        )
     ]
 
     sent = [
@@ -511,6 +519,13 @@ async def test_only_the_session_owner_sees_a_browser_actions_bound_device(
     assert [event["bound_device"] for event in sent] == ["device-1" if owner else None] * 2
     assert all(event["mac_chrome_eligible"] for event in sent)
     assert checks == [owner]
+    usage = next(
+        json.loads(frame.split("data: ", 1)[1])
+        for frame in frames
+        if frame.startswith("event: session.usage")
+    )
+    assert usage["total_cost_usd"] == 1
+    assert usage.get("quota_windows") == ([{"used_percent": 40}] if owner else None)
 
 
 def test_publish_session_status_helper_uses_waiting_literal() -> None:

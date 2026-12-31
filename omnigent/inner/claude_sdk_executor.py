@@ -64,6 +64,7 @@ from omnigent.databricks_ai_gateway import (
     is_ug_route,
     with_gateway_attribution_lines,
 )
+from omnigent.harnesses.quota import claude_quota
 from omnigent.inner import _proc
 from omnigent.inner.bundle_skills import (
     ensure_bundle_plugin_manifest,
@@ -4975,6 +4976,7 @@ class ClaudeSDKExecutor(Executor):
         # We observe the message stream and yield ExecutorEvents so the
         # CLI can render text chunks and tool-call progress in real time.
         response_text = ""
+        rate_limits: dict[str, object] = {}
         turn_usage: dict[str, Any] | None = None  # type: ignore[explicit-any]
         # The concrete model the SDK reports on its assistant messages, e.g.
         # ``"claude-opus-4-8"``. Captured from the stream because the resolved
@@ -5490,6 +5492,18 @@ class ClaudeSDKExecutor(Executor):
                                 "model": observed_model or model,
                             }
 
+                    elif (limit := getattr(message, "rate_limit_info", None)) is not None:
+                        fraction = limit.utilization
+                        name = limit.rate_limit_type
+                        rate_limits[
+                            name if name in ("five_hour", "seven_day") else "unspecified"
+                        ] = {
+                            "used_percentage": fraction * 100
+                            if type(fraction) in (int, float)
+                            else None,
+                            "resets_at": limit.resets_at,
+                        }
+
                     elif isinstance(message, sdk.SystemMessage):
                         system_msg = cast(_SystemMessageObj, message)
                         subtype = system_msg.subtype
@@ -5645,6 +5659,9 @@ class ClaudeSDKExecutor(Executor):
             client_state.last_context_tokens = (
                 turn_usage.get("context_tokens") if turn_usage is not None else None
             )
+
+        if rate_limits and (windows := claude_quota(rate_limits)):
+            turn_usage = {**(turn_usage or {}), "quota_windows": windows}
 
         if client_state is not None and client_state.interrupted:
             # The CLI's result for an interrupted query is not a turn outcome. Its compaction

@@ -1101,6 +1101,26 @@ describe("response.elicitation_resolved (FLAT envelope)", () => {
 });
 
 describe("session.usage (FLAT envelope)", () => {
+  it("accepts a reset alone and ignores invalid quota without losing cost", () => {
+    const base = { type: "session.usage", conversation_id: "conv_abc" };
+    expect(parse("session.usage", { ...base, quota_windows: [{ resets_at: 2000000000 }] })).toEqual(
+      [
+        {
+          type: "session_usage",
+          conversationId: "conv_abc",
+          quotaWindows: [{ resetsAt: 2000000000 }],
+        },
+      ],
+    );
+    expect(
+      parse("session.usage", {
+        ...base,
+        quota_windows: [null, { used_percent: -1 }],
+        total_cost_usd: 0,
+      }),
+    ).toEqual([{ type: "session_usage", conversationId: "conv_abc", totalCostUsd: 0 }]);
+  });
+
   it("lifts conversation_id and context_tokens", () => {
     const out = parse("session.usage", {
       type: "session.usage",

@@ -43,6 +43,7 @@ from omnigent.entities import (
     TerminalCommandData,
 )
 from omnigent.entities.conversation import StartupInputOptions
+from omnigent.harnesses.quota import QuotaWindows
 from omnigent.inner.native_attachments import reject_authored_framework_notices
 from omnigent.onboarding.sandboxes.profiles import SandboxProfileSummary
 
@@ -2774,6 +2775,7 @@ class SessionResponse(BaseModel):
     total_cost_usd: float | None = None
     cost_hidden: bool | None = None
     usage_by_model: dict[str, ModelUsage] | None = None
+    quota_windows: QuotaWindows | None = None
     usage_included: bool = True
     native_usage_baseline: NativeUsageBaseline | None = None
     last_task_error: dict[str, str] | None = None
@@ -4792,6 +4794,7 @@ class SessionUsageEvent(_SSEEventBase):
     total_cost_usd: float | None = None
     cost_hidden: bool | None = None
     usage_by_model: dict[str, ModelUsage] | None = None
+    quota_windows: QuotaWindows | None = None
 
 
 class SessionModelEvent(_SSEEventBase):

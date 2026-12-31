@@ -59,6 +59,7 @@ interface HarnessCatalogWire {
   // Setup steps keyed by EVERY harness spelling a session may declare (native
   // wrappers + installable non-picker ids), not just the picker rows in `data`.
   setup_steps?: Record<string, SetupStepWire[]>;
+  quota_harnesses?: string[];
 }
 
 export interface HarnessCatalog {
@@ -72,6 +73,7 @@ export interface HarnessCatalog {
   effortFamilies: Record<string, string>;
   /** ids the server declares ``workspace_file_mentions`` for. */
   fileMentionHarnesses: ReadonlySet<string>;
+  quotaHarnesses: ReadonlySet<string>;
 }
 
 /** Pull each row's declared effort family; rows without one are skipped. */
@@ -109,6 +111,7 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
     acpHarnesses,
     effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
     fileMentionHarnesses,
+    quotaHarnesses: new Set(body.quota_harnesses),
   };
 }
 
@@ -212,6 +215,13 @@ const NO_FILE_MENTION_HARNESSES: ReadonlySet<string> = new Set<string>();
  */
 export function useFileMentionHarnesses(enabled = true): ReadonlySet<string> {
   return useHarnessCatalog((c) => c.fileMentionHarnesses, NO_FILE_MENTION_HARNESSES, enabled);
+}
+
+const NO_QUOTA_HARNESSES: ReadonlySet<string> = new Set();
+
+/** Includes native harnesses outside the picker. Older servers omit the capability. */
+export function useQuotaHarnesses(enabled = true): ReadonlySet<string> {
+  return useHarnessCatalog((catalog) => catalog.quotaHarnesses, NO_QUOTA_HARNESSES, enabled);
 }
 
 const NO_EFFORT_FAMILIES: Record<string, string> = {};

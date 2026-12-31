@@ -72,6 +72,7 @@ from omnigent.harnesses.codex_native.elicitation import (
 from omnigent.harnesses.codex_native.elicitation import (
     is_codex_request_id as _is_codex_request_id,
 )
+from omnigent.harnesses.quota import QuotaWindows, codex_quota
 from omnigent.inner.databricks_executor import DatabricksAuthError
 from omnigent.native._native_forwarder_health import (
     note_post_success as note_native_post_success,
@@ -2328,6 +2329,7 @@ class _SessionUsageCoalescer:
         self._session_id = session_id
         self._pending: dict[str, int] = {}
         self._last_posted: dict[str, int] = {}
+        self.quota_windows: QuotaWindows = []
         self._model: str | None = model
         self._baseline = baseline
 
@@ -2386,6 +2388,8 @@ class _SessionUsageCoalescer:
         # counts changed) — the server reprices cumulative tokens into
         # ``total_cost_usd`` per turn and needs the model each time.
         payload: _JsonObject = dict(data)
+        if self.quota_windows and data.keys() & _CUMULATIVE_TOKEN_KEYS:
+            payload["quota_windows"] = self.quota_windows
         if self._model:
             payload["model"] = self._model
         response = await _post_session_event(
@@ -2396,6 +2400,8 @@ class _SessionUsageCoalescer:
         )
         _log_failed_session_event_post("external_session_usage", response)
         if response is not None and response.status_code < 400:
+            if "quota_windows" in payload:
+                self.quota_windows = []
             self._last_posted.update(data)
             self._pending.clear()
 
@@ -5540,6 +5546,9 @@ async def _maybe_handle_turn_event(
             forwarder_state=forwarder_state,
             on_status_edge=on_status_edge,
         )
+        return True
+    if method == "account/rateLimits/updated":
+        usage_coalescer.quota_windows = codex_quota(params.get("rateLimits"))
         return True
     if method == "thread/tokenUsage/updated":
         _handle_usage_update(usage_coalescer, params, forwarder_state)

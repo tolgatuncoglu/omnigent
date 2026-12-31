@@ -8,6 +8,7 @@ describe("fetchHarnessCatalog", () => {
   it("collects the rows that declare workspace_file_mentions", async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       Response.json({
+        quota_harnesses: ["claude-sdk", "claude-native"],
         data: [
           {
             id: "claude-sdk",
@@ -22,6 +23,7 @@ describe("fetchHarnessCatalog", () => {
 
     const catalog = await fetchHarnessCatalog();
 
+    expect(catalog.quotaHarnesses).toEqual(new Set(["claude-sdk", "claude-native"]));
     expect(catalog.fileMentionHarnesses).toEqual(new Set(["claude-sdk"]));
   });
 });

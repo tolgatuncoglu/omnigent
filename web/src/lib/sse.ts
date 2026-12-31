@@ -86,6 +86,7 @@ import type {
   CodexPersistMode,
   ErrorInfo,
   ModelUsage,
+  QuotaWindow,
   RememberScope,
   Response,
 } from "./types";
@@ -299,6 +300,24 @@ export function* parseEventLines(lines: Iterable<string>): Iterable<StreamEvent>
     const event = parseEvent(parsed.event, parsed.data);
     if (event !== null) yield event;
   }
+}
+
+/** A malformed quota must not discard valid session spend or context data. */
+export function parseQuotaWindows(raw: unknown): QuotaWindow[] | undefined {
+  if (!Array.isArray(raw)) return;
+  const windows: QuotaWindow[] = [];
+  for (const item of raw.slice(0, 2)) {
+    if (item == null || typeof item !== "object") continue;
+    const { minutes, used_percent: used, resets_at: reset } = item;
+    const window: QuotaWindow = {};
+    if (typeof used === "number" && used >= 0 && used <= 100) window.usedPercent = used;
+    if (Number.isSafeInteger(reset) && reset > 0 && reset < 253_402_300_800)
+      window.resetsAt = reset;
+    if (window.usedPercent === undefined && window.resetsAt === undefined) continue;
+    if (Number.isSafeInteger(minutes) && minutes > 0) window.minutes = minutes;
+    windows.push(window);
+  }
+  return windows.length ? windows : undefined;
 }
 
 /** Token/cost bucket keys on a `ModelUsage`, mapping wire (snake) to camel. */
@@ -651,6 +670,7 @@ export function parseEvent(rawType: string, data: Record<string, unknown>): Stre
     // merged map when it changes, so a present value replaces the cached map
     // wholesale. Absent → undefined (keep cached); a malformed entry/bucket
     // invalidates the whole event.
+    const quotaWindows = parseQuotaWindows(raw.quota_windows);
     const usageByModel = parseUsageByModel(raw.usage_by_model);
     if (usageByModel === null) {
       return null;
@@ -660,6 +680,7 @@ export function parseEvent(rawType: string, data: Record<string, unknown>): Stre
       contextWindow === undefined &&
       totalCostUsd === undefined &&
       !costHidden &&
+      quotaWindows === undefined &&
       usageByModel === undefined
     ) {
       return null;
@@ -672,6 +693,7 @@ export function parseEvent(rawType: string, data: Record<string, unknown>): Stre
       ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
       ...(costHidden ? { costHidden } : {}),
       ...(usageByModel !== undefined ? { usageByModel } : {}),
+      ...(quotaWindows && { quotaWindows }),
     } satisfies SessionUsageEvent;
   }
   if (eventType === "session.model") {

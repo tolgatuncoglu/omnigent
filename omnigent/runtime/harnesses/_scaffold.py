@@ -52,6 +52,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnigent.errors import ErrorCode, HarnessTransportClosedError, OmnigentError
+from omnigent.harnesses.quota import QuotaWindows, quota_windows
 from omnigent.inner.executor import (
     ExecutorRuntimeConnection,
     LiveMcpHarnessNotRunning,
@@ -64,6 +65,7 @@ from omnigent.native import _native_forwarder_health as native_forwarder_health
 from omnigent.policies.types import FAIL_CLOSED_PHASES
 from omnigent.runtime.tool_output import cap_tool_output
 from omnigent.server.schemas import (
+    CancelledEvent,
     CompletedEvent,
     CreatedEvent,
     CreateResponseRequest,
@@ -91,6 +93,15 @@ class _HarnessCompletedEvent(CompletedEvent):
     """Optional internal acceptance receipt, consumed by the runner."""
 
     native_acceptance: NativeTurnAcceptance | None = None
+    quota_windows: QuotaWindows | None = None
+
+
+class _HarnessFailedEvent(FailedEvent):
+    quota_windows: QuotaWindows | None = None
+
+
+class _HarnessCancelledEvent(CancelledEvent):
+    quota_windows: QuotaWindows | None = None
 
 
 # Cadence for ``response.heartbeat`` SSE events while a turn is
@@ -2102,8 +2113,10 @@ class HarnessApp:
         # Usage instance so the harness client can read it from the
         # serialized response.completed SSE payload.
         usage: Usage | None = None
-        if ctx.provider_usage is not None:
-            u = ctx.provider_usage
+        # Account limits travel privately to the relay, outside the shared response.
+        u = ctx.provider_usage or {}
+        windows = quota_windows(u.get("quota_windows")) or None
+        if ctx.provider_usage is not None and u.keys() != {"quota_windows"}:
             usage = Usage(
                 input_tokens=u.get("input_tokens") or 0,
                 output_tokens=u.get("output_tokens") or 0,
@@ -2136,18 +2149,19 @@ class HarnessApp:
                 response=response,
                 sequence_number=sequence,
                 native_acceptance=ctx.native_acceptance,
+                quota_windows=windows,
             )
         elif status_value == "failed":
-            terminal = FailedEvent(
+            terminal = _HarnessFailedEvent(
+                quota_windows=windows,
                 type="response.failed",
                 source="harness",
                 response=response,
                 sequence_number=sequence,
             )
         else:
-            from omnigent.server.schemas import CancelledEvent
-
-            terminal = CancelledEvent(
+            terminal = _HarnessCancelledEvent(
+                quota_windows=windows,
                 type="response.cancelled",
                 response=response,
                 sequence_number=sequence,

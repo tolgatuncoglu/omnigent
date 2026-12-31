@@ -111,6 +111,7 @@ def usage_app(db_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _
             conv.id,
             {
                 "total_cost_usd": cost,
+                "quota_windows": [{"used_percent": 15 if conv.id == parent.id else 80}],
                 "by_model": {model: {"input_tokens": 10, "total_cost_usd": cost}},
             },
         )
@@ -160,6 +161,7 @@ async def test_snapshot_can_skip_usage_without_exposing_parent_only_cost(
     assert body["id"] == usage_app.parent_id
     assert body["workspace"] == str(usage_app.workspace)
     assert body["usage_included"] is False
+    assert body.get("quota_windows") is None
     assert body["total_cost_usd"] is None
     assert body["usage_by_model"] is None
     if method == "PATCH":
@@ -348,6 +350,7 @@ async def test_usage_snapshot_sums_only_authorized_session_subtree(
     assert body["usage_included"] is True
     assert body["items"] == []
     assert body["total_cost_usd"] == expected_cost
+    assert body.get("quota_windows") == [{"used_percent": 15 if node == "parent_id" else 80}]
     assert (
         sum(model["total_cost_usd"] for model in body["usage_by_model"].values()) == expected_cost
     )
@@ -406,6 +409,7 @@ async def test_usage_snapshot_accepts_read_only_collaborator(
     )
     assert response.status_code == 200, response.text
     assert response.json()["total_cost_usd"] == 7.75
+    assert response.json().get("quota_windows") is None
 
 
 @pytest.mark.parametrize(

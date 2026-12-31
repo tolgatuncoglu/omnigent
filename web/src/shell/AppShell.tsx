@@ -14,6 +14,7 @@ import { RenderErrorBoundary } from "@/components/RenderErrorBoundary";
 import { PaneLoading } from "@/components/PageLoading";
 import { GridSessionsProvider, useGridSessions } from "@/grid/GridSessionsContext";
 import { GridWorkspace } from "@/grid/GridWorkspace";
+import { AgentUsageBar } from "./AgentUsageBar";
 import { usePullRequestsV2 } from "@/lib/workspaceSurfaces";
 import { PullRequestLinkHost } from "@/shell/pullRequestLinks/PullRequestLinkHost";
 import {
@@ -3720,7 +3721,7 @@ function AppShellImpl() {
         sidebar below the traffic lights and supplies a drag strip in the
         freed space. */}
           <div
-            className="app-shell relative flex h-dvh bg-sidebar text-foreground"
+            className="app-shell relative flex h-dvh bg-sidebar text-foreground has-[>footer]:pb-8"
             style={
               {
                 "--app-sidebar-width": `${sidebarOpen ? sidebarWidth : 0}px`,
@@ -4227,6 +4228,7 @@ function AppShellImpl() {
                 setMobileFileTarget={setMobileFileTarget}
               />
             </GridWorkspace>
+            <AgentUsageBar />
           </div>
           {sharedConversationId && (
             <PermissionsModal

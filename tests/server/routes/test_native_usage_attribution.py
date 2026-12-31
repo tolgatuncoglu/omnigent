@@ -1058,6 +1058,12 @@ async def test_relay_turn_completion_publishes_every_ancestor_from_one_tree_load
     store = _UsagePageStore(db_uri) if usage_read else SqlAlchemyConversationStore(db_uri)
     tree = _seed_usage_tree(store)
     events = [
+        {"type": "response.in_progress", "response": {"id": "denied"}},
+        {
+            "type": "response.failed",
+            "response": {"id": "denied"},
+            "quota_windows": [{"resets_at": 2_000_000_000}],
+        },
         {"type": "response.in_progress", "response": {"id": "turn-1", "model": "m1"}},
         {
             "type": "response.completed",
@@ -1085,6 +1091,12 @@ async def test_relay_turn_completion_publishes_every_ancestor_from_one_tree_load
     assert len(tree_scans) == 1, tree_scans
     if usage_read:
         assert store.full_tree_listings == 0
+    assert usage_events.pop(0) == {
+        "type": "session.usage",
+        "conversation_id": tree.leaf,
+        "quota_windows": [{"resets_at": 2_000_000_000}],
+    }
+    assert "quota_windows" not in _usage(store, tree.leaf)
     assert [(e["conversation_id"], e["total_cost_usd"]) for e in usage_events] == [
         (tree.leaf, 20.5),
         (tree.mid, 22.5),
@@ -1188,7 +1200,10 @@ async def test_flushes_during_a_tree_rollup_share_one_later_rollup(
 
     store.create_background_task = create_background_task  # type: ignore[attr-defined]
 
-    await _flush(store, tree.leaf, {"cumulative_cost_usd": 4.5})
+    await _flush(
+        store, tree.leaf, {"cumulative_cost_usd": 4.5, "quota_windows": [{"used_percent": 20}]}
+    )
+    assert usage_events[0].get("quota_windows") == [{"used_percent": 20}]
     assert [(e["conversation_id"], e["total_cost_usd"]) for e in usage_events] == [
         (tree.leaf, 20.5),
         (tree.mid, 22.5),
@@ -1198,7 +1213,9 @@ async def test_flushes_during_a_tree_rollup_share_one_later_rollup(
 
     with _captured_sql(db_uri) as statements:
         await _flush(store, tree.grandchild, {"cumulative_cost_usd": 20.0, "context_tokens": 77})
-        await _flush(store, tree.leaf, {"cumulative_cost_usd": 5.0})
+        await _flush(
+            store, tree.leaf, {"cumulative_cost_usd": 5.0, "quota_windows": [{"used_percent": 40}]}
+        )
         assert usage_events == [
             {"type": "session.usage", "conversation_id": tree.grandchild, "context_tokens": 77}
         ]
@@ -1217,6 +1234,10 @@ async def test_flushes_during_a_tree_rollup_share_one_later_rollup(
         (tree.root, 36.0),
     ]
     assert all("context_tokens" not in e for e in usage_events[1:])
+    assert [e["quota_windows"] for e in usage_events if "quota_windows" in e] == [
+        [{"used_percent": 40}]
+    ]
+    assert _usage(store, tree.leaf)["quota_windows"] == [{"used_percent": 40}]
     if usage_read:
         assert store.full_tree_listings == 0
 

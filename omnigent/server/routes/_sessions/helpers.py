@@ -11701,6 +11701,7 @@ async def _stream_live_events(
     viewer_idle: bool = False,
     presence_root_id: str | None = None,
     viewer_owns_session: Callable[[], Awaitable[bool]] | None = None,
+    show_quota: bool = False,
 ) -> AsyncIterator[str]:
     """
     Yield SSE-formatted events from the conversation's live stream.
@@ -11769,6 +11770,7 @@ async def _stream_live_events(
         viewers of different agents/sub-agents in one session see
         each other. Required when *viewer_user_id* is set; ignored
         otherwise.
+    :param show_quota: The existing access check confirmed ownership of the account limits.
     :param viewer_owns_session: Whether this viewer owns the session, asked at most
         once, when a browser action names its bound desktop. Only the owner sees that
         device; ``None`` shows it to no one.
@@ -11814,6 +11816,8 @@ async def _stream_live_events(
                     )
                 # Validated and encoded once per published event, then shared
                 # by every viewer of the session.
+                if event_type == "session.usage" and not show_quota and "quota_windows" in event:
+                    event = {**event, "quota_windows": None}
                 wire = _shared_sse_encodings.encode(event, event_type)
                 if event_type == "browser.action_request" and event.get("bound_device"):
                     if owns_session is None:

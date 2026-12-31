@@ -234,6 +234,13 @@ export interface NestedSessionItem {
   data: Record<string, unknown>;
 }
 
+/** An account limit, with reset time in Unix seconds. */
+export interface QuotaWindow {
+  minutes?: number;
+  usedPercent?: number;
+  resetsAt?: number;
+}
+
 /**
  * Snapshot of a session as returned by `POST /v1/sessions` and
  * `GET /v1/sessions/{id}`.
@@ -464,6 +471,7 @@ export interface Session {
    * been recorded. Lets the popover show which models a session spent on.
    */
   usageByModel?: Record<string, ModelUsage> | null;
+  quotaWindows?: QuotaWindow[];
   /**
    * Error details from the most recently failed task. Only present
    * when ``status === "failed"`` and the task stored an error.

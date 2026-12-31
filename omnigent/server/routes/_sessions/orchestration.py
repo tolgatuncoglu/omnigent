@@ -75,6 +75,7 @@ from omnigent.harness_availability import (
     HARNESS_VERSION_TOO_LOW,
 )
 from omnigent.harnesses.claude_native import PEER_MESSAGE_WAKE_KIND, PEER_MESSAGE_WAKE_TEXT
+from omnigent.harnesses.quota import QuotaWindows, quota_windows
 from omnigent.host.frames import (
     HARNESS_NOT_CONFIGURED_ERROR_CODE as _HARNESS_NOT_CONFIGURED_ERROR_CODE,
 )
@@ -1689,25 +1690,30 @@ def _publish_ancestor_subtree_costs(
 
 
 def _publish_subtree_cost(
-    tree: Sequence[Conversation | SpawnTreeUsage], conversation_id: str
+    tree: Sequence[Conversation | SpawnTreeUsage],
+    conversation_id: str,
+    windows: QuotaWindows | None = None,
 ) -> None:
     """
     Publish one conversation's subtree cost from an already-loaded spawn tree.
 
     :param tree: The spawn tree *conversation_id* belongs to.
     :param conversation_id: The conversation whose badge to update.
+    :param windows: The reporting session's own limits on a deferred usage flush.
     :returns: None. Publishes nothing while the subtree has no priced cost or
         token usage, leaving its badge at "—"/its snapshot rather than $0.00.
     """
     subtree_usage = _sum_subtree_usage(tree, conversation_id)
     subtree_cost = _priced_cost_for_display(subtree_usage)
     usage_by_model = _usage_by_model_for_display(subtree_usage)
-    if subtree_cost is None and usage_by_model is None:
+    if subtree_cost is None and usage_by_model is None and not windows:
         return
     payload: dict[str, Any] = {
         "type": "session.usage",
         "conversation_id": conversation_id,
     }
+    if windows:
+        payload["quota_windows"] = windows
     if subtree_cost is not None:
         payload["total_cost_usd"] = subtree_cost
     if cost_display_hidden():
@@ -2195,6 +2201,7 @@ def _accumulate_session_usage(
     conversation_store: ConversationStore,
     *,
     conversation: Conversation | None = None,
+    windows: QuotaWindows | None = None,
 ) -> float | None:
     """
     Increment the session's cumulative token counters from a terminal
@@ -2221,6 +2228,7 @@ def _accumulate_session_usage(
 
     :param resp_obj: The ``response`` dict from a terminal
         response SSE event.
+    :param windows: Account limit snapshot accompanying this turn.
     :param session_id: Session/conversation identifier,
         e.g. ``"conv_abc123"``.
     :param conversation_store: Store for reading and writing
@@ -2333,6 +2341,8 @@ def _accumulate_session_usage(
         "cache_read_input_tokens": cache_read_input_tokens,
         "cache_creation_input_tokens": cache_creation_input_tokens,
     }
+    if windows:
+        delta["quota_windows"] = windows
     if priced:
         delta["total_cost_usd"] = cost_delta
     if llm_model:
@@ -2528,6 +2538,8 @@ def _persist_native_cumulative_usage(
     # downward report a no-op, so the worst a forged post can do is leave the
     # figure unchanged. (See also the runner-token guard on cost_control.*
     # label writes — usage was the missing half.)
+    if windows := quota_windows(data.get("quota_windows")):
+        current["quota_windows"] = windows
     if "cost_complete" in data:
         if type(data["cost_complete"]) is not bool:
             raise OmnigentError("cost_complete must be a bool", code=ErrorCode.INVALID_INPUT)
@@ -2832,6 +2844,8 @@ async def _persist_external_session_usage(
             "type": "session.usage",
             "conversation_id": session_id,
         }
+        if windows := quota_windows(body.data.get("quota_windows")):
+            event_payload["quota_windows"] = windows
         if raw_tokens is not None and "context_tokens" not in superseded:
             event_payload["context_tokens"] = raw_tokens
         if raw_window is not None and "context_window" not in superseded:
@@ -2967,17 +2981,21 @@ def _publish_subtree_costs_for_sessions(
     _, first = load_session_usage_and_tree_usage(
         session_ids[0], conversation_store, root_conversation_id=root_conversation_id
     )
-    loaded = [({row.id for row in first}, first)]
+    loaded = [({row.id: row for row in first}, first)]
     published: set[str] = set()
     for session_id in session_ids:
-        rows = next((tree for ids, tree in loaded if session_id in ids), None)
-        if rows is None:
+        match = next((entry for entry in loaded if session_id in entry[0]), None)
+        if match is None:
             _, rows = load_session_usage_and_tree_usage(session_id, conversation_store)
-            loaded.append(({row.id for row in rows}, rows))
+            match = ({row.id: row for row in rows}, rows)
+            loaded.append(match)
+        by_id, rows = match
         for target_id in (session_id, *ancestor_ids_from_tree(rows, session_id)):
             if target_id not in published:
                 published.add(target_id)
-                _publish_subtree_cost(rows, target_id)
+                row = by_id.get(target_id)
+                windows = quota_windows(row.session_usage.get("quota_windows")) if row else None
+                _publish_subtree_cost(rows, target_id, windows)
 
 
 def _context_labels_from_turn_usage(
@@ -12475,14 +12493,15 @@ async def _relay_runner_stream_once(
                         # Persist every terminal turn's usage (failed/stopped turns also made
                         # model calls) for policy callables and the subtree roll-up below, in a
                         # worker so a slow database doesn't stall the server.
+                        windows = quota_windows(event.pop("quota_windows", None))
                         await to_thread_joined(
                             _accumulate_session_usage,
                             event.get("response", {}),
                             session_id,
                             conversation_store,
                             conversation=terminal_snapshot,
+                            windows=windows,
                         )
-                    if evt_type in _TERMINAL_RESPONSE_EVENT_TYPES:
                         _turn_status = evt_type.split(".", 1)[1]  # "completed" etc.
                         from omnigent.runtime import get_runner_router
 
@@ -12557,6 +12576,16 @@ async def _relay_runner_stream_once(
                                     session_id,
                                     _context_labels,
                                 )
+                        if windows and not _resp_usage and evt_type != "response.completed":
+                            # A rejected turn can report only a reset, without any billable usage.
+                            session_stream.publish(
+                                session_id,
+                                {
+                                    "type": "session.usage",
+                                    "conversation_id": session_id,
+                                    "quota_windows": windows,
+                                },
+                            )
                         if evt_type == "response.completed" or _resp_usage:
                             # Push the server-computed cost AND token breakdown
                             # to the web client's session indicator, rolled up
@@ -12592,6 +12621,7 @@ async def _relay_runner_stream_once(
                                 _subtree_cost is not None
                                 or _usage_by_model is not None
                                 or _context_labels
+                                or windows
                             ):
                                 _usage_payload: dict[str, Any] = {
                                     "type": "session.usage",
@@ -12600,6 +12630,8 @@ async def _relay_runner_stream_once(
                                 _ctx_tokens_label = _context_labels.get(
                                     _LAST_CONTEXT_TOKENS_LABEL_KEY
                                 )
+                                if windows:
+                                    _usage_payload["quota_windows"] = windows
                                 if _ctx_tokens_label is not None:
                                     _usage_payload["context_tokens"] = int(_ctx_tokens_label)
                                 _ctx_window_label = _context_labels.get(

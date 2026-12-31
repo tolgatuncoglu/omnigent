@@ -180,6 +180,7 @@ describe("chatStore — lazy subtree usage", () => {
     return mockResponse({
       id,
       total_cost_usd: cost,
+      quota_windows: [{ used_percent: 25 }],
       usage_by_model: { "model-a": { input_tokens: inputTokens, total_cost_usd: cost } },
     });
   }
@@ -207,6 +208,7 @@ describe("chatStore — lazy subtree usage", () => {
 
     expect(useChatStore.getState().sessionUsageLoading).toBe(false);
     expect(useChatStore.getState().sessionCostUsd).toBe(3.5);
+    expect(useChatStore.getState().sessionQuotaWindows).toEqual([{ usedPercent: 25 }]);
     expect(useChatStore.getState().sessionUsageByModel).toEqual({
       "model-a": {
         inputTokens: 100,
@@ -325,6 +327,7 @@ describe("chatStore — lazy subtree usage", () => {
       conversationId: "conv_usage",
       totalCostUsd: 8,
       usageByModel: liveModels,
+      quotaWindows: [{ usedPercent: 80 }],
     });
 
     finishUsage(usage("conv_usage", 3.5));
@@ -332,6 +335,7 @@ describe("chatStore — lazy subtree usage", () => {
 
     expect(useChatStore.getState().sessionCostUsd).toBe(8);
     expect(useChatStore.getState().sessionUsageByModel).toEqual(liveModels);
+    expect(useChatStore.getState().sessionQuotaWindows).toEqual([{ usedPercent: 80 }]);
   });
 
   it.each(["cost", "models"])(

@@ -204,6 +204,7 @@ import type {
   BackgroundTaskInfo,
   ContentBlock,
   ModelUsage,
+  QuotaWindow,
   NativeModelOption,
   PendingInput,
   SandboxStatus,
@@ -1224,6 +1225,7 @@ export interface ConversationState {
    * ``null`` while unknown or unpriced, never a misleading ``$0.00``.
    */
   sessionCostUsd: number | null;
+  sessionQuotaWindows: QuotaWindow[] | null;
   /**
    * Per-model usage breakdown over the active session's subtree (itself +
    * sub-agents), keyed by raw harness model id. Hydrated separately on
@@ -2799,6 +2801,7 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
   contextWindow: null,
   tokensUsed: null,
   sessionCostUsd: null,
+  sessionQuotaWindows: null,
   sessionUsageByModel: null,
   sessionUsageLoading: false,
   gitBranch: null,
@@ -7227,6 +7230,10 @@ async function bindStream(
         // back re-projects (it does not re-bind, so it cannot recompute it).
         sessionReasoningEffort: effectiveEffort,
         tokensUsed: session.lastTotalTokens ?? null,
+        sessionQuotaWindows:
+          state.sessionQuotaWindows !== stateBeforeFetch.sessionQuotaWindows
+            ? state.sessionQuotaWindows
+            : (session.quotaWindows ?? state.sessionQuotaWindows),
         sessionCostUsd:
           state.sessionCostUsd !== stateBeforeFetch.sessionCostUsd
             ? state.sessionCostUsd
@@ -7303,6 +7310,9 @@ async function hydrateSessionUsage(id: string): Promise<void> {
     const revisions = sessionUsageRevisions.get(entry) ?? { cost: 0, models: 0 };
     // A live cost/model update during the read wins independently for each field.
     entrySetter(entry)((state) => ({
+      ...(state.sessionQuotaWindows === before.sessionQuotaWindows && usage.quotaWindows
+        ? { sessionQuotaWindows: usage.quotaWindows }
+        : {}),
       ...(revisions.cost === revisionsBeforeFetch.cost &&
       state.sessionCostUsd === before.sessionCostUsd
         ? {
@@ -7509,6 +7519,7 @@ function reconnectStatusPatch(
   patch.backgroundAgents = snapshotBackgroundAgents(session);
   if (session.contextWindow != null) patch.contextWindow = session.contextWindow;
   if (session.lastTotalTokens != null) patch.tokensUsed = session.lastTotalTokens;
+  if (session.quotaWindows) patch.sessionQuotaWindows = session.quotaWindows;
   if (session.costHidden) {
     if (queryClient !== null) invalidateAgentCosts(queryClient, true);
     patch.sessionCostUsd = null;
@@ -7731,6 +7742,7 @@ async function reconcileActiveSessionStatus(
     current.contextWindow !== stateBeforeFetch.contextWindow ||
     current.tokensUsed !== stateBeforeFetch.tokensUsed ||
     current.sessionCostUsd !== stateBeforeFetch.sessionCostUsd ||
+    current.sessionQuotaWindows !== stateBeforeFetch.sessionQuotaWindows ||
     current.sessionUsageByModel !== stateBeforeFetch.sessionUsageByModel
   ) {
     return;
@@ -10901,6 +10913,7 @@ export function handleSessionEvent(event: StreamEvent, streamConversationId?: st
         tokensUsed?: number;
         contextWindow?: number;
         sessionCostUsd?: number | null;
+        sessionQuotaWindows?: QuotaWindow[];
         sessionUsageByModel?: Record<string, ModelUsage>;
       } = {};
       if (event.contextTokens !== undefined) {
@@ -10914,6 +10927,7 @@ export function handleSessionEvent(event: StreamEvent, streamConversationId?: st
       } else if (event.totalCostUsd !== undefined) {
         patch.sessionCostUsd = event.totalCostUsd;
       }
+      if (event.quotaWindows) patch.sessionQuotaWindows = event.quotaWindows;
       if (event.usageByModel !== undefined) {
         patch.sessionUsageByModel = event.usageByModel;
       }

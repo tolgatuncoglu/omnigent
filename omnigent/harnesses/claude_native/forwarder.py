@@ -1055,6 +1055,7 @@ class _ForwardDedupeState:
     posted_policy_cost: float | None = None
     # Last per-child transcript cost estimates POSTed as ``subagent_costs_usd``.
     posted_subagent_costs: dict[str, float] | None = None
+    posted_quota_windows: object = None
     # Last permission mode POSTed as ``external_permission_mode_change`` —
     # mirrors the launch mode and any in-pane shift+tab switch, neither of
     # which the web UI can observe on its own.
@@ -3872,6 +3873,9 @@ async def _forward_session_cost(
             payload["model"] = model
     # Display-only estimates ride a cost post (never alone) so an older server ignores
     # them; one that moves while neither cost advances waits for the next post.
+    windows = status_state.get("quota_windows") if status_state else None
+    if windows and windows != dedupe.posted_quota_windows:
+        payload["quota_windows"] = windows
     if subagent_costs and subagent_costs != dedupe.posted_subagent_costs:
         payload["subagent_costs_usd"] = subagent_costs
     try:
@@ -3907,6 +3911,8 @@ async def _forward_session_cost(
         dedupe.posted_policy_cost = policy_cost
     if "subagent_costs_usd" in payload:
         dedupe.posted_subagent_costs = subagent_costs
+    if "quota_windows" in payload:
+        dedupe.posted_quota_windows = windows
 
 
 async def _drain_pause(seconds: float) -> None:

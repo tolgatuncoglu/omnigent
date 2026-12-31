@@ -5325,6 +5325,14 @@ def register_events_routes(
                 # the CHILD conversation's stream, and per-conversation
                 # scoping would hide co-viewers on other agents.
                 presence_root_id=conv.root_conversation_id,
+                show_quota=(
+                    auth_provider is None
+                    or permission_store is None
+                    or (
+                        conv.parent_conversation_id is None
+                        and (access.user_grant_level or 0) >= LEVEL_OWNER
+                    )
+                ),
                 viewer_owns_session=lambda: asyncio.to_thread(
                     _is_session_owner,
                     user_id,

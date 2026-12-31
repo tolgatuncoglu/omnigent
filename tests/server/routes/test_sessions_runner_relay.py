@@ -483,6 +483,7 @@ async def test_relay_counts_the_usage_of_every_turn_end(db_uri: str, outcome: st
         {"type": "response.in_progress", "response": {"id": "turn", "model": "test"}},
         {
             "type": f"response.{outcome}",
+            "quota_windows": [{"used_percent": 75, "extra": "ignored"}, {"used_percent": 120}],
             "response": {"id": "turn", "status": outcome, "usage": usage},
         },
         {"type": "session.status", "status": "failed" if outcome == "failed" else "idle"},
@@ -528,6 +529,9 @@ async def test_relay_counts_the_usage_of_every_turn_end(db_uri: str, outcome: st
     assert parent_row.session_usage.get("input_tokens") is None
     assert parent_usage_event is not None, "the parent's subtree badge was not updated"
     assert parent_usage_event["total_cost_usd"] == 0.25
+    assert usage_event.get("quota_windows") == [{"used_percent": 75}]
+    assert refreshed.session_usage["quota_windows"] == usage_event["quota_windows"]
+    assert "quota_windows" not in parent_usage_event
 
 
 @pytest.mark.parametrize(

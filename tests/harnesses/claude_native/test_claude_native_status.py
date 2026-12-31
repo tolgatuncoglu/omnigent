@@ -207,6 +207,11 @@ def test_normalize_status_payload_extracts_record() -> None:
                 "used_percentage": 2.5,
             },
             "cost": {"total_cost_usd": 0.42},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 0, "resets_at": 2_000_000_000},
+                "seven_day": {"used_percentage": 91.5},
+                "other": {"used_percentage": 20},
+            },
             "model": {"id": "claude-opus-4-8", "display_name": "Opus"},
         }
     )
@@ -215,6 +220,10 @@ def test_normalize_status_payload_extracts_record() -> None:
         "current_usage": {"input_tokens": 5},
         "used_percentage": 2.5,
         "total_cost_usd": 0.42,
+        "quota_windows": [
+            {"minutes": 300, "used_percent": 0, "resets_at": 2_000_000_000},
+            {"minutes": 10080, "used_percent": 91.5},
+        ],
         "model": "claude-opus-4-8",
     }
     assert normalize_status_payload({"model": "claude-opus-4-8"}) is None

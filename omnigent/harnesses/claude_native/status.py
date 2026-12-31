@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from omnigent.harnesses.quota import claude_quota
+
 _CONTEXT_FILE = "context.json"
 # Raw statusLine stdin captured by the shell shim the settings now install
 # (no Python spawn on Claude's blocking statusLine path). The forwarder
@@ -43,6 +45,8 @@ def normalize_status_payload(payload: dict[str, object]) -> dict[str, object] | 
     if not isinstance(size, int) or size <= 0:
         return None
     record: dict[str, object] = {"context_window_size": size}
+    if windows := claude_quota(payload.get("rate_limits")):
+        record["quota_windows"] = windows
     if isinstance(usage, dict):
         record["current_usage"] = usage
     used_pct = context.get("used_percentage")

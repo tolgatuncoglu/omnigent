@@ -654,10 +654,11 @@ async def test_forward_session_cost_attaches_changed_subagent_estimates(
     parent = tmp_path / "sess.jsonl"
     parent.write_text("parent", encoding="utf-8")
     status_box = {"value": 0.01}
+    quota = {"minutes": 300, "used_percent": 60}
     monkeypatch.setattr(
         forwarder,
         "read_claude_context_state",
-        lambda _bridge: {"total_cost_usd": status_box["value"]},
+        lambda _bridge: {"total_cost_usd": status_box["value"], "quota_windows": [quota.copy()]},
     )
     monkeypatch.setattr(forwarder, "_session_cost_estimate", lambda **_kw: status_box["value"])
     estimates = {"value": {"conv_child": 0.2}}
@@ -697,6 +698,8 @@ async def test_forward_session_cost_attaches_changed_subagent_estimates(
 
         await run()
         assert posted[-1]["subagent_costs_usd"] == {"conv_child": pytest.approx(0.2)}
+        assert posted[-1].get("quota_windows") == [quota]
+        quota["used_percent"] = 65
         # An estimate that moves while neither cost advances waits: an
         # estimate-only post would be rejected by servers without the key.
         estimates["value"] = {"conv_child": 0.3}
@@ -705,18 +708,22 @@ async def test_forward_session_cost_attaches_changed_subagent_estimates(
         status_box["value"] = 0.5
         await run()
         assert posted[-1]["subagent_costs_usd"] == {"conv_child": pytest.approx(0.3)}
+        assert posted[-1]["quota_windows"] == [quota]
         # Unchanged estimates are not re-sent with the next cost advance.
         status_box["value"] = 0.6
         await run()
         assert "subagent_costs_usd" not in posted[-1]
+        assert "quota_windows" not in posted[-1]
         assert len(posted) == 3
         # A failed post is not delivery: the retry carries the estimate again.
         estimates["value"] = {"conv_child": 0.4}
         status_box["value"] = 0.7
+        quota["used_percent"] = 70
         fail_next["value"] = True
         await run()
         dedupe.cost_retry_not_before = 0.0  # skip the backoff wait
         await run()
+        assert [post["quota_windows"] for post in posted[-2:]] == [[quota], [quota]]
         assert [post.get("subagent_costs_usd") for post in posted[-2:]] == [
             {"conv_child": pytest.approx(0.4)}
         ] * 2

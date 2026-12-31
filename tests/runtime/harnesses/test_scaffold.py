@@ -1052,6 +1052,8 @@ async def test_scaffold_response_completed_preserves_context_tokens(
     completed = next(e for e in events if e.event == "response.completed")
     usage = completed.data["response"]["usage"]
     assert usage["total_tokens"] == 10_800
+    assert completed.data.get("quota_windows") == [{"used_percent": 42}]
+    assert "quota_windows" not in usage
     assert usage["context_tokens"] == 5_700, (
         "context_tokens must survive scaffold serialization so clients can "
         "render context fill from the last sub-call instead of the billing sum."

@@ -62,6 +62,7 @@ from omnigent.harnesses.codex_egress import (
     is_connection_failure_text,
     is_connection_retry,
 )
+from omnigent.harnesses.quota import QuotaWindows, codex_quota
 from omnigent.inner.agent_env import clean_agent_env, declared_passthrough
 from omnigent.llms._usage_observer import notify_from_dict as _notify_usage_from_dict
 from omnigent.models import model_catalog
@@ -4552,7 +4553,10 @@ class _CodexAppServerSession:
                     queued_turn_id = raw_queued_turn_id
             if queued_turn_id is not None and queued_turn_id == active_turn_id:
                 retaining_current_turn = True
-            if retaining_current_turn:
+            if (
+                retaining_current_turn
+                or queued_message.get("method") == "account/rateLimits/updated"
+            ):
                 retained_events.append(queued_message)
         for queued_message in retained_events:
             self._events.put_nowait(queued_message)
@@ -4568,6 +4572,11 @@ class _CodexAppServerSession:
         last_progress_at = time.monotonic()
         last_event_at = last_progress_at
         last_warning_at = last_progress_at
+
+        windows: QuotaWindows = []
+
+        def with_quota(usage: dict[str, object] | None = None) -> dict[str, object] | None:
+            return {**(usage or {}), "quota_windows": windows} if windows else usage
 
         def _warn_if_idle() -> None:
             nonlocal last_warning_at
@@ -4870,7 +4879,7 @@ class _CodexAppServerSession:
                                 active_turn_id,
                                 final_response[:120],
                             )
-                            turn_usage = self._consume_turn_usage()
+                            turn_usage = with_quota(self._consume_turn_usage())
                             _notify_usage_from_dict(model=model, usage=turn_usage)
                             yield TurnComplete(response=final_response, usage=turn_usage)
                             return
@@ -4882,6 +4891,10 @@ class _CodexAppServerSession:
                         pending_tool_results.pop(raw_dyn_call_id, None)
                         last_progress_at = time.monotonic()
                         continue
+
+                if method == "account/rateLimits/updated":
+                    windows = codex_quota(params.get("rateLimits"))
+                    continue
 
                 if method == "thread/tokenUsage/updated":
                     total_raw = _extract_codex_thread_total_usage(params)
@@ -4932,7 +4945,7 @@ class _CodexAppServerSession:
                             message_buffers=message_buffers,
                             final_response=final_response,
                         )
-                    turn_usage = self._consume_turn_usage()
+                    turn_usage = with_quota(self._consume_turn_usage())
                     _notify_usage_from_dict(model=model, usage=turn_usage)
                     yield TurnComplete(response=final_response, usage=turn_usage)
                     return
@@ -4965,7 +4978,7 @@ class _CodexAppServerSession:
                     # (e.g. tool exit code, transient provider issue) —
                     # mark retryable so the workflow's retry policy
                     # reissues instead of surfacing as permanent.
-                    yield ExecutorError(message=error_text, retryable=True)
+                    yield ExecutorError(message=error_text, retryable=True, usage=with_quota())
                     return
 
                 if method == "error":
@@ -4999,7 +5012,7 @@ class _CodexAppServerSession:
                     # method==error from the app server is a runtime
                     # failure (often a tool-execution or provider issue,
                     # e.g. a bash printf failure); treat as retryable.
-                    yield ExecutorError(message=detail, retryable=True)
+                    yield ExecutorError(message=detail, retryable=True, usage=with_quota())
                     return
         finally:
             if self.active_turn_id == active_turn_id:
