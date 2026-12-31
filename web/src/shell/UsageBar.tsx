@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { AlertTriangleIcon, ChevronDownIcon } from "lucide-react";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useConversationEntryValue } from "@/hooks/useConversationEntryState";
+import { useHosts } from "@/hooks/useHosts";
 import { useNowSelector } from "@/hooks/useNow";
 import { useLoadedConversation } from "@/hooks/useSidebarData";
 import { capitalizeAgentName, useHarnessLabels, useUsageHarnesses } from "@/lib/agentLabels";
@@ -14,6 +15,7 @@ import { formatDuration, formatMessageTimestamp } from "@/lib/relativeTime";
 import { isTempConvId } from "@/lib/tempConversationId";
 import type { RateLimitWindow } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useChatStore } from "@/store/chatStore";
 import { conversationRegistry } from "@/store/conversationRegistry";
 
 function subscribe(notify: () => void) {
@@ -25,8 +27,8 @@ function subscribe(notify: () => void) {
   };
 }
 
-interface LiveSession {
-  id: string;
+interface UsageEntry {
+  id: string | null;
   harness: string;
   agent: string | null;
 }
@@ -39,7 +41,8 @@ function liveSessions() {
         entry.getState();
       if (entry.disposed || isTempConvId(entry.id) || !sessionHarness || conversationLoadError)
         return [];
-      return [{ id: entry.id, harness: sessionHarness, agent: subAgentName ?? boundAgentName }];
+      const harness = nativeCodingAgentForHarness(sessionHarness)?.harness ?? sessionHarness;
+      return [{ id: entry.id, harness, agent: subAgentName ?? boundAgentName }];
     }),
   );
 }
@@ -66,11 +69,13 @@ function quotaWindow(
 function SessionUsage({
   session: { id, harness, agent },
   label,
+  multiple,
   supported,
   expanded,
 }: {
-  session: LiveSession;
+  session: UsageEntry;
   label: string;
+  multiple: boolean;
   supported: boolean;
   expanded: boolean;
 }) {
@@ -78,7 +83,7 @@ function SessionUsage({
   const limits = useConversationEntryValue(id, (state) =>
     supported ? state.sessionRateLimits : null,
   );
-  const title = useLoadedConversation(id)?.title;
+  const title = useLoadedConversation(id)?.title || (multiple ? id : null);
   const now = useNowSelector((date) => date.getTime(), { enabled: !!limits });
   const active = (limits ?? [])
     .map(quotaWindow)
@@ -86,10 +91,19 @@ function SessionUsage({
     .sort((first, second) => (first.resetsAt ?? Infinity) - (second.resetsAt ?? Infinity));
 
   const icon = (
-    <ComposerAgentIcon agent={{ name: agent ?? harness, harness }} className="size-[18px]" />
+    <ComposerAgentIcon
+      agent={{ name: expanded && agent ? agent : harness, harness }}
+      className="size-[18px]"
+    />
   );
   const fallback =
-    cost !== null ? formatSessionCostUsd(cost) : <span aria-label="Usage unavailable">—</span>;
+    cost !== null ? (
+      formatSessionCostUsd(cost)
+    ) : (
+      <span role="img" aria-label="Usage unavailable" title="Usage unavailable">
+        <AlertTriangleIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      </span>
+    );
   const windows = (expanded ? active : active.slice(0, 1)).map(
     ({ slot, windowLabel, resetsAt, used, nearLimit }) => (
       <span key={slot} className={cn("flex items-center gap-2", expanded && "flex-wrap")}>
@@ -154,7 +168,10 @@ function SessionUsage({
     <li title={title ?? label} className="space-y-1.5 py-3">
       <div className="flex items-center gap-2 text-sm font-semibold">
         {icon}
-        <span className="truncate">{label}</span>
+        <span className="truncate">
+          {label}
+          {multiple && ` · ${title}`}
+        </span>
         {active.some(({ nearLimit }) => nearLimit) && (
           <Badge className="rounded-md bg-warning/15 text-xs text-warning-strong">Near limit</Badge>
         )}
@@ -172,22 +189,40 @@ function SessionUsage({
   );
 }
 
-/** One entry per live session. Parent costs already include sub-agents. */
+/** One spot per harness. Session costs can already include sub-agents. */
 export function UsageBar() {
   const snapshot = useSyncExternalStore(subscribe, liveSessions, liveSessions);
-  const sessions = JSON.parse(snapshot) as LiveSession[];
+  const sessions = JSON.parse(snapshot) as UsageEntry[];
+  const activeId = useChatStore((state) => state.conversationId);
+  const { data: hosts = [] } = useHosts({ enabled: false });
   const supported = useUsageHarnesses(sessions.length > 0);
   const labels = useHarnessLabels(sessions.length > 0);
-  if (!sessions.length || !supported) return null;
+  if (!supported) return null;
 
-  const rows = sessions.map((session) => {
-    const { harness, agent } = session;
+  const harnesses = new Set(sessions.map((session) => session.harness));
+  for (const host of hosts) {
+    for (const [id, ready] of Object.entries(host.configured_harnesses ?? {})) {
+      if (ready !== true || id === "acp") continue;
+      // Host reports include aliases and can default unknown spellings to ready.
+      const native = nativeCodingAgentForHarness(id);
+      if (native || supported.has(id) || Object.hasOwn(labels, id) || id.startsWith("acp:")) {
+        harnesses.add(native?.harness ?? id);
+      }
+    }
+  }
+  if (!harnesses.size) return null;
+
+  const groups = [...harnesses].sort().map((harness) => {
+    const entries = sessions.filter((session) => session.harness === harness);
+    if (!entries.length) entries.push({ id: null, harness, agent: null });
     const native = nativeCodingAgentForHarness(harness);
     const name = native?.displayName ?? labels[harness] ?? harness;
-    const root = agent && agentRootName(agent);
-    const display = root && root !== native?.agentName && capitalizeAgentName(root);
-    const label = display && display !== name ? `${display} (${name})` : name;
-    return { session, label, supported: supported.has(harness) };
+    return entries.map((session) => {
+      const root = session.agent && agentRootName(session.agent);
+      const display = root && root !== native?.agentName && capitalizeAgentName(root);
+      const label = display && display !== name ? `${display} (${name})` : name;
+      return { session, label, multiple: entries.length > 1, supported: supported.has(harness) };
+    });
   });
   return (
     <footer
@@ -201,9 +236,12 @@ export function UsageBar() {
             <ChevronDownIcon aria-hidden="true" className="size-4 group-aria-expanded:rotate-180" />
           </span>
           <span className="flex min-w-0 divide-x overflow-x-auto whitespace-nowrap">
-            {rows.map((row) => (
-              <SessionUsage key={row.session.id} {...row} expanded={false} />
-            ))}
+            {groups.map((rows) => {
+              // The registry orders live sessions from least to most recently viewed.
+              const row =
+                rows.find(({ session }) => session.id === activeId) ?? rows[rows.length - 1];
+              return <SessionUsage key={row.session.harness} {...row} expanded={false} />;
+            })}
           </span>
         </PopoverTrigger>
         <PopoverContent
@@ -220,8 +258,12 @@ export function UsageBar() {
             <span className="text-xs text-muted-foreground">Quota used</span>
           </div>
           <ul className="divide-y overflow-y-auto px-4">
-            {rows.map((row) => (
-              <SessionUsage key={row.session.id} {...row} expanded />
+            {groups.flat().map((row) => (
+              <SessionUsage
+                key={row.session.id ?? `idle:${row.session.harness}`}
+                {...row}
+                expanded
+              />
             ))}
           </ul>
         </PopoverContent>

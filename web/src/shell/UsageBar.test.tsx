@@ -1,22 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Host } from "@/hooks/useHosts";
 import { TICK_MS } from "@/hooks/useNow";
 import { formatMessageTimestamp } from "@/lib/relativeTime";
+import { bindConversationForTest } from "@/store/chatStore";
 import { conversationRegistry } from "@/store/conversationRegistry";
 import { UsageBar } from "./UsageBar";
 
 afterEach(() => {
   cleanup();
+  bindConversationForTest(null);
   conversationRegistry.clear();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-function renderBar() {
+function renderBar(hosts: Pick<Host, "configured_harnesses">[] = []) {
   const client = new QueryClient();
+  client.setQueryData(["hosts", { includeSandbox: true }], hosts, { updatedAt: 1 });
   client.setQueryData(["harness-labels"], {
-    usageHarnesses: new Set(["claude-native", "codex-native", "pi"]),
-    labels: { pi: "Pi" },
+    usageHarnesses: new Set(["claude-native", "claude-sdk", "codex-native", "pi"]),
+    labels: { "claude-sdk": "Claude SDK", pi: "Pi" },
   });
   render(
     <QueryClientProvider client={client}>
@@ -24,6 +29,62 @@ function renderBar() {
     </QueryClientProvider>,
   );
 }
+
+it("keeps one spot per configured harness through session switches and eviction", () => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  renderBar([
+    { configured_harnesses: { pi: true, "codex-native": true, hermes: false } },
+    {
+      configured_harnesses: {
+        pi: true,
+        "claude-native": true,
+        "claude-sdk": true,
+        claude: true,
+        claude_sdk: true,
+        "goose-native": "needs-auth",
+      },
+    },
+    {},
+  ]);
+  const strip = screen.getByRole("button", { name: /Usage/ });
+  expect(strip).toHaveTextContent("Claude CodeClaude SDKCodexPi");
+  const unavailable = within(strip).getAllByRole("img", { name: "Usage unavailable" });
+  expect(unavailable).toHaveLength(4);
+  expect(unavailable[0]).toHaveAttribute("title", "Usage unavailable");
+
+  act(() => {
+    for (const cost of [1, 2, 3]) {
+      bindConversationForTest(`pi-${cost}`, { sessionHarness: "pi", sessionCostUsd: cost });
+    }
+    conversationRegistry.acquire("pi-4").setState({ sessionHarness: "pi", sessionCostUsd: 4 });
+  });
+  expect(strip).toHaveTextContent("Claude CodeClaude SDKCodexPi$3.00");
+  expect(within(strip).getAllByText("Pi")).toHaveLength(1);
+  act(() => {
+    bindConversationForTest("pi-2");
+  });
+  expect(strip).toHaveTextContent("Claude CodeClaude SDKCodexPi$2.00");
+  fireEvent.click(strip);
+  const panel = screen.getByRole("dialog");
+  expect(within(panel).getAllByText("Session cost")).toHaveLength(4);
+  for (const cost of [1, 2, 3, 4]) {
+    expect(within(panel).getByTitle(`pi-${cost}`)).toHaveTextContent(`$${cost}.00`);
+  }
+
+  act(() => {
+    expect(conversationRegistry.evictLruEvictable()).toBe("pi-1");
+    bindConversationForTest("codex", { sessionHarness: "codex-native", sessionCostUsd: 5 });
+    expect(conversationRegistry.evictLruEvictable()).toBe("pi-3");
+    bindConversationForTest("claude", { sessionHarness: "claude-native", sessionCostUsd: 6 });
+  });
+  expect(strip).toHaveTextContent("Claude Code$6.00Claude SDKCodex$5.00Pi$2.00");
+  expect(within(panel).getAllByRole("listitem")).toHaveLength(5);
+  expect(panel).not.toHaveTextContent(/\$1\.00|\$3\.00/);
+  act(() => conversationRegistry.clear());
+  expect(strip).toHaveTextContent("Claude CodeClaude SDKCodexPi");
+  expect(within(strip).getAllByLabelText("Usage unavailable")).toHaveLength(4);
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("waits for a live harness and gates each session’s cost on the catalog", () => {
   const loading = conversationRegistry.acquire("loading");
