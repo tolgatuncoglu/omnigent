@@ -748,6 +748,8 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
         "rate_limits": {
             "five_hour": window,
             "seven_day": {"used_percentage": 40},
+            "seven_day_opus": {"used_percentage": 30},
+            "seven_day_sonnet": {"used_percentage": 20},
             "spend_limit": {"used_percentage": 15},
         },
     }
@@ -783,6 +785,11 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
                 dedupe=dedupe,
                 cost_cache={},
             )
+    weekly = [
+        {"window_minutes": 10080, "used_percent": 40},
+        {"window_minutes": 10080, "model": "Opus", "used_percent": 30},
+        {"window_minutes": 10080, "model": "Sonnet", "used_percent": 20},
+    ]
     # Both cost fields track the statusLine total when there are no sub-agents.
     assert posted == [
         {
@@ -790,7 +797,7 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
             "policy_cost_usd": pytest.approx(0.25),
             "rate_limits": [
                 {"window_minutes": 300, "used_percent": 80, "resets_at": 2_000_000_000},
-                {"window_minutes": 10080, "used_percent": 40},
+                *weekly,
             ],
         },
         {"cumulative_cost_usd": 0.5, "policy_cost_usd": 0.5},
@@ -799,7 +806,7 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
             "policy_cost_usd": 0.75,
             "rate_limits": [
                 {"window_minutes": 300, "used_percent": 85, "resets_at": 2_000_000_000},
-                {"window_minutes": 10080, "used_percent": 40},
+                *weekly,
             ],
         },
     ]
@@ -815,8 +822,11 @@ async def test_forward_session_cost_backs_off_after_rate_limit(
     bridge_dir.mkdir()
     parent = tmp_path / "sess.jsonl"
     parent.write_text("parent", encoding="utf-8")
+    limits = [{"used_percent": 70, "window_minutes": 300}]
     monkeypatch.setattr(
-        forwarder, "read_claude_context_state", lambda _bridge: {"total_cost_usd": 0.25}
+        forwarder,
+        "read_claude_context_state",
+        lambda _bridge: {"total_cost_usd": 0.25, "rate_limits": limits},
     )
     now = {"value": 100.0}
     monkeypatch.setattr(forwarder.time, "monotonic", lambda: now["value"])
@@ -844,6 +854,7 @@ async def test_forward_session_cost_backs_off_after_rate_limit(
         assert len(requests) == 1
         assert dedupe.cost_retry_failures == 1
         assert dedupe.cost_retry_not_before == pytest.approx(105.0)
+        assert dedupe.posted_rate_limits is None
 
         before_retry = requests.copy()
         await forwarder._forward_session_cost(**kwargs)
@@ -853,6 +864,11 @@ async def test_forward_session_cost_backs_off_after_rate_limit(
         await forwarder._forward_session_cost(**kwargs)
 
     assert len(requests) == 2
+    assert [json.loads(request.content)["data"]["rate_limits"] for request in requests] == [
+        limits,
+        limits,
+    ]
+    assert dedupe.posted_rate_limits == limits
     assert dedupe.cost_retry_failures == 0
     assert dedupe.cost_retry_not_before == 0.0
     assert dedupe.posted_cost == pytest.approx(0.25)

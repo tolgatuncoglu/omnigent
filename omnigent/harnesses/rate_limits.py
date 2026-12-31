@@ -17,11 +17,11 @@ class RateLimitWindow(TypedDict, total=False):
 
 
 def rate_limit_windows(raw: object) -> list[RateLimitWindow]:
-    """Keep only display fields from at most two windows, including reset-only reports."""
+    """Keep display fields for up to four windows, including Claude's model limits."""
     windows: list[RateLimitWindow] = []
     if not isinstance(raw, list):
         return windows
-    for entry in raw[:2]:
+    for entry in raw[:4]:
         if not isinstance(entry, dict):
             continue
         window: RateLimitWindow = {}

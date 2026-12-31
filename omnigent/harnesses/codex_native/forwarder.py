@@ -2374,7 +2374,8 @@ class _SessionUsageCoalescer:
         if not data:
             self._pending.clear()
             return
-        if data.keys() & _CUMULATIVE_TOKEN_KEYS:
+        has_token_update = bool(data.keys() & _CUMULATIVE_TOKEN_KEYS)
+        if has_token_update:
             # Re-attach every cumulative count so the post stays self-contained:
             # the latest pending value, else the last posted one when this frame
             # omitted the field (older servers read an omitted count as zero).
@@ -2388,7 +2389,7 @@ class _SessionUsageCoalescer:
         # counts changed) — the server reprices cumulative tokens into
         # ``total_cost_usd`` per turn and needs the model each time.
         payload: _JsonObject = dict(data)
-        if self.rate_limits:
+        if self.rate_limits and has_token_update:
             payload["rate_limits"] = self.rate_limits
         if self._model:
             payload["model"] = self._model
@@ -2400,6 +2401,8 @@ class _SessionUsageCoalescer:
         )
         _log_failed_session_event_post("external_session_usage", response)
         if response is not None and response.status_code < 400:
+            if payload.get("rate_limits") is self.rate_limits:
+                self.rate_limits = []
             self._last_posted.update(data)
             self._pending.clear()
 

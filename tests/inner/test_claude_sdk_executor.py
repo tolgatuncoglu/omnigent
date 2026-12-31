@@ -7440,11 +7440,11 @@ async def test_rate_limit_event_survives_sdk_stream_exception() -> None:
 
     events = [
         RateLimitEvent(
-            RateLimitInfo("allowed", rate_limit_type=f"seven_day_{model}", utilization=0.5),
-            uuid=model,
+            RateLimitInfo("allowed", rate_limit_type=kind, utilization=0.5),
+            uuid=kind,
             session_id="session",
         )
-        for model in ("opus", "sonnet")
+        for kind in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
     ]
     sdk = _scripted_usage_sdk([[*events, RuntimeError("stream closed")]])
     executor = ClaudeSDKExecutor()
@@ -7456,6 +7456,8 @@ async def test_rate_limit_event_survives_sdk_stream_exception() -> None:
     error = result[-1]
     assert isinstance(error, ExecutorError) and "stream closed" in error.message
     assert error.usage and error.usage["rate_limits"] == [
+        {"window_minutes": 300, "used_percent": 50},
+        {"window_minutes": 10_080, "used_percent": 50},
         {"model": "Opus", "window_minutes": 10_080, "used_percent": 50},
         {"model": "Sonnet", "window_minutes": 10_080, "used_percent": 50},
     ]

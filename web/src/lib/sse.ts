@@ -306,7 +306,7 @@ export function* parseEventLines(lines: Iterable<string>): Iterable<StreamEvent>
 export function parseRateLimits(raw: unknown): RateLimitWindow[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const windows: RateLimitWindow[] = [];
-  for (const entry of raw.slice(0, 2)) {
+  for (const entry of raw.slice(0, 4)) {
     if (!entry || typeof entry !== "object") continue;
     const { model, used_percent, resets_at, window_minutes } = entry;
     const window: RateLimitWindow = {};

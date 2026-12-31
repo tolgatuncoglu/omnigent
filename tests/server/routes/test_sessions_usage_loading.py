@@ -403,6 +403,9 @@ async def test_usage_snapshot_accepts_read_only_collaborator(
     usage_app.permissions.grant(_READER, usage_app.parent_id, LEVEL_READ)
     usage_app.permissions.grant(_READER, usage_app.child_id, LEVEL_OWNER)
     usage_app.conversations.increment_session_usage(
+        session_id, {"rate_limits": [{"used_percent": 95}, {"used_percent": 50}]}
+    )
+    usage_app.conversations.increment_session_usage(
         session_id, {"rate_limits": [{"used_percent": 84}]}
     )
     owner = await usage_client.get(f"/v1/sessions/{session_id}", params=_USAGE_SNAPSHOT_PARAMS)
