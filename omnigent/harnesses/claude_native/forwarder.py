@@ -72,6 +72,7 @@ from omnigent.harnesses.claude_native.diagnostics import ClaudeDebugLogFollower
 from omnigent.harnesses.claude_native.input_completion import ClaudeInputBoundaries
 from omnigent.harnesses.claude_native.message_display_hook import MESSAGE_DELTAS_FILE
 from omnigent.harnesses.claude_native.status import sync_raw_status_context
+from omnigent.harnesses.rate_limits import RateLimitWindow, rate_limit_windows
 from omnigent.inner.hook_scripts.subagent_router import AGENT_TOOL_NAMES
 from omnigent.models.model_metadata import concrete_reported_model
 from omnigent.native._native_post_delivery import (
@@ -1048,6 +1049,7 @@ class _ForwardDedupeState:
     # statusLine total ``S`` verbatim (matches /cost in the Claude TUI).
     # Kept to suppress duplicate posts when S hasn't advanced.
     posted_cost: float | None = None
+    posted_rate_limits: list[RateLimitWindow] | None = None
     # Last POLICY/budget cost (USD) POSTed as ``policy_cost_usd`` —
     # ``max(S, forwarder transcript estimate)``, which reflects in-flight
     # sub-agent spend so the gate can block mid-turn. Separate baseline
@@ -3866,8 +3868,10 @@ async def _forward_session_cost(
     # of the TOKEN USAGE breakdown while the session total still counts it. Sent
     # only when the display cost moves: that is the value being attributed
     # (``policy_cost_usd``-only mid-turn posts carry no new display cost).
+    limits: list[RateLimitWindow] = []
     if "cumulative_cost_usd" in payload and isinstance(status_state, dict):
-        if limits := status_state.get("rate_limits"):
+        limits = rate_limit_windows(status_state.get("rate_limits"))
+        if limits and limits != dedupe.posted_rate_limits:
             payload["rate_limits"] = limits
         model = status_state.get("model")
         if isinstance(model, str) and model:
@@ -3905,6 +3909,8 @@ async def _forward_session_cost(
     dedupe.cost_retry_not_before = 0.0
     if "cumulative_cost_usd" in payload:
         dedupe.posted_cost = display_cost
+    if "rate_limits" in payload:
+        dedupe.posted_rate_limits = limits
     if "policy_cost_usd" in payload:
         dedupe.posted_policy_cost = policy_cost
     if "subagent_costs_usd" in payload:
