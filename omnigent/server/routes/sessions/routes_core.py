@@ -3570,7 +3570,7 @@ def register_core_routes(
                 )
                 return access, conv, agent, _side_chat_allowed_sync(user_id, conv)
 
-        access, conv, agent, side_chat_ok = await asyncio.to_thread(_read_inputs)
+        access, conv, agent, owns_session = await asyncio.to_thread(_read_inputs)
         snapshot = await _get_session_snapshot(
             conversation_store,
             session_id,
@@ -3590,8 +3590,8 @@ def register_core_routes(
             viewer_id=user_id,
             request=request,
         )
-        snapshot.side_chat_allowed = side_chat_ok
-        if permission_store is None or access.user_grant_level == LEVEL_OWNER:
+        snapshot.side_chat_allowed = owns_session
+        if owns_session:
             snapshot.rate_limits = (
                 rate_limit_windows(conv.session_usage.get("rate_limits")) or None
             )

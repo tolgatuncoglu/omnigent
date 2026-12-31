@@ -24,31 +24,37 @@ function liveSessions() {
   return JSON.stringify(
     conversationRegistry.all().flatMap((entry) => {
       const { sessionHarness, boundAgentName, subAgentName } = entry.getState();
-      return entry.disposed || !sessionHarness
+      return entry.disposed
         ? []
-        : [{ id: entry.id, harness: sessionHarness, agent: subAgentName ?? boundAgentName }];
+        : [{ id: entry.id, harness: sessionHarness ?? "", agent: subAgentName ?? boundAgentName }];
     }),
   );
 }
 
 function PlanUsage({ limits }: { limits: RateLimitWindow[] }) {
   const now = useNow();
-  const active = limits.filter(({ resetsAt }) => !resetsAt || resetsAt * 1000 > now.getTime());
+  const active = limits
+    .map((limit, position) => ({ ...limit, slot: position === 0 ? "Primary" : "Secondary" }))
+    .filter(({ resetsAt }) => !resetsAt || resetsAt * 1000 > now.getTime());
   if (!active.length) return <span>Awaiting update</span>;
-  return active.map(({ windowMinutes, usedPercent, resetsAt }) => {
+  return active.map(({ slot, model, windowMinutes, usedPercent, resetsAt }) => {
     const remaining = usedPercent === undefined ? null : Math.round(100 - usedPercent);
+    const duration = !windowMinutes
+      ? slot
+      : windowMinutes % 1440 === 0
+        ? `${windowMinutes / 1440}d`
+        : formatDuration(windowMinutes * 60);
     return (
-      <span key={`${windowMinutes}-${resetsAt}`} className="inline-flex items-center gap-1.5">
-        {windowMinutes &&
-          (windowMinutes % 1440 === 0
-            ? `${windowMinutes / 1440}d`
-            : formatDuration(windowMinutes * 60))}
+      <span key={slot} className="inline-flex items-center gap-1.5">
+        {model ? `${model} ${duration}` : duration}
         {remaining !== null && (
           <>
             <span aria-hidden="true" className="h-1 w-9 overflow-hidden rounded-full bg-muted">
               <span className="block h-full bg-primary" style={{ width: `${remaining}%` }} />
             </span>
-            <span className="text-foreground">{remaining}% left</span>
+            <span className="text-foreground">
+              {remaining}% left{!resetsAt && " (stale)"}
+            </span>
           </>
         )}
         {resetsAt && <span>Resets {formatMessageTimestamp(resetsAt, now)}</span>}
@@ -57,9 +63,11 @@ function PlanUsage({ limits }: { limits: RateLimitWindow[] }) {
   });
 }
 
-function SessionUsage({ id, label }: { id: string; label: string }) {
-  const cost = useConversationEntryValue(id, (state) => state.sessionCostUsd);
-  const limits = useConversationEntryValue(id, (state) => state.sessionRateLimits);
+function SessionUsage({ id, label, supported }: { id: string; label: string; supported: boolean }) {
+  const cost = useConversationEntryValue(id, (state) => (supported ? state.sessionCostUsd : null));
+  const limits = useConversationEntryValue(id, (state) =>
+    supported ? state.sessionRateLimits : null,
+  );
   const title = useLoadedConversation(id)?.title;
   return (
     <li className="flex shrink-0 items-center gap-2 px-3" title={title ?? label}>
@@ -81,8 +89,7 @@ export function UsageBar() {
   const sessions = JSON.parse(snapshot) as { id: string; harness: string; agent: string | null }[];
   const supported = useUsageHarnesses(sessions.length > 0);
   const labels = useHarnessLabels(sessions.length > 0);
-  const visible = sessions.filter(({ harness }) => supported.has(harness));
-  if (!visible.length) return null;
+  if (!sessions.length || !supported) return null;
   return (
     <footer
       aria-label="Agent usage"
@@ -90,12 +97,12 @@ export function UsageBar() {
     >
       <GaugeIcon aria-hidden="true" className="size-3.5 shrink-0" />
       <ul className="flex min-w-0 divide-x overflow-x-auto whitespace-nowrap tabular-nums">
-        {visible.map(({ id, harness, agent }) => {
+        {sessions.map(({ id, harness, agent }) => {
           const native = nativeCodingAgentForHarness(harness);
-          const name = native?.displayName ?? labels[harness] ?? harness;
+          const name = native?.displayName ?? labels[harness] ?? (harness || agent || "Session");
           const label =
             agent && agent !== native?.agentName && agent !== name ? `${agent} · ${name}` : name;
-          return <SessionUsage key={id} id={id} label={label} />;
+          return <SessionUsage key={id} id={id} label={label} supported={supported.has(harness)} />;
         })}
       </ul>
     </footer>

@@ -1106,7 +1106,7 @@ describe("session.usage (FLAT envelope)", () => {
       type: "session.usage",
       conversation_id: "conv_abc",
       rate_limits: [
-        { used_percent: 0, window_minutes: 300, resets_at: 2000000000 },
+        { used_percent: 0, window_minutes: 10080, resets_at: 2000000000, model: "Opus" },
         { used_percent: 101 },
       ],
     });
@@ -1114,7 +1114,7 @@ describe("session.usage (FLAT envelope)", () => {
       {
         type: "session_usage",
         conversationId: "conv_abc",
-        rateLimits: [{ usedPercent: 0, windowMinutes: 300, resetsAt: 2000000000 }],
+        rateLimits: [{ usedPercent: 0, windowMinutes: 10080, resetsAt: 2000000000, model: "Opus" }],
       },
     ]);
   });

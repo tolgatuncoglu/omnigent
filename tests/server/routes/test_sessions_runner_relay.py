@@ -504,10 +504,12 @@ async def test_relay_counts_the_usage_of_every_turn_end(db_uri: str, outcome: st
             ]
         )
 
-    async def next_usage_event(collector: SessionStreamCollector) -> dict[str, Any] | None:
+    async def next_event(
+        collector: SessionStreamCollector, event_type: str = "session.usage"
+    ) -> dict[str, Any] | None:
         for _ in range(50):
             event = await collector.next_event()
-            if event["type"] == "session.usage":
+            if event["type"] == event_type:
                 return event
         return None
 
@@ -519,10 +521,14 @@ async def test_relay_counts_the_usage_of_every_turn_end(db_uri: str, outcome: st
             _ScriptedRunnerClient(release, events),
             store,  # type: ignore[arg-type]
         )
-        usage_event = await next_usage_event(collector)
-        parent_usage_event = await next_usage_event(parent_collector)
+        usage_event = await next_event(collector)
+        parent_usage_event = await next_event(parent_collector)
+        # Every viewer receives this terminal event, including collaborators.
+        terminal = await next_event(collector, f"response.{outcome}")
+        assert terminal and terminal["response"]["usage"]["total_tokens"] == 340
+        assert "rate_limits" not in terminal["response"]["usage"]
         if outcome == "failed":
-            rejected = await next_usage_event(collector)
+            rejected = await next_event(collector)
             assert rejected and rejected["rate_limits"] == [{"used_percent": 100}]
             assert "total_cost_usd" not in rejected
     finally:

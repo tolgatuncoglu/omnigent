@@ -209,6 +209,8 @@ def test_catalog_rows_include_capabilities() -> None:
     caps = harness_capabilities()
     for name in ("claude-sdk", "claude-native", "codex", "codex-native", "openai-agents"):
         assert caps[name].as_dict()["usage_reporting"] is True
+    for name in ("goose-native", "qwen-native", "hermes", "hermes-native", "open-responses"):
+        assert caps[name].as_dict()["usage_reporting"] is False
     for row in rows:
         if row["id"] in caps:
             assert "capabilities" in row, row["id"]

@@ -469,8 +469,7 @@ async def test_stream_overflow_closes_without_done_for_reconnect(
 async def test_only_the_session_owner_sees_a_browser_actions_bound_device(
     monkeypatch: pytest.MonkeyPatch, owner: bool
 ) -> None:
-    """The owner's desktop id isn't sent to read-only viewers or editors, and the owner
-    check runs once per stream, only once an action names a device."""
+    """Plan windows and bound devices share one ownership check per stream."""
     import json
 
     from omnigent.runtime import session_stream
@@ -506,9 +505,7 @@ async def test_only_the_session_owner_sees_a_browser_actions_bound_device(
     request: Any = object()
     frames = [
         frame
-        async for frame in _stream_live_events(
-            request, "conv_bound", viewer_owns_session=owns, show_rate_limits=owner
-        )
+        async for frame in _stream_live_events(request, "conv_bound", viewer_owns_session=owns)
     ]
 
     usage = json.loads(frames[1].split("data: ", 1)[1])

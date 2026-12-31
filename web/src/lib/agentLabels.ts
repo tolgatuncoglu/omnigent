@@ -74,7 +74,8 @@ export interface HarnessCatalog {
   effortFamilies: Record<string, string>;
   /** ids the server declares ``workspace_file_mentions`` for. */
   fileMentionHarnesses: ReadonlySet<string>;
-  usageHarnesses: ReadonlySet<string>;
+  /** Null on older servers with no usage declarations. */
+  usageHarnesses: ReadonlySet<string> | null;
 }
 
 /** Pull each row's declared effort family; rows without one are skipped. */
@@ -114,7 +115,8 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
     acpHarnesses,
     effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
     fileMentionHarnesses,
-    usageHarnesses,
+    usageHarnesses:
+      Array.isArray(body.usage_harnesses) || usageHarnesses.size ? usageHarnesses : null,
   };
 }
 
@@ -222,11 +224,9 @@ export function useFileMentionHarnesses(enabled = true): ReadonlySet<string> {
 
 const NO_EFFORT_FAMILIES: Record<string, string> = {};
 
-const NO_USAGE_HARNESSES: ReadonlySet<string> = new Set();
-
 /** Includes native session ids that are absent from the picker. */
-export function useUsageHarnesses(enabled: boolean): ReadonlySet<string> {
-  return useHarnessCatalog((catalog) => catalog.usageHarnesses, NO_USAGE_HARNESSES, enabled);
+export function useUsageHarnesses(enabled: boolean): ReadonlySet<string> | null {
+  return useHarnessCatalog((catalog) => catalog.usageHarnesses, null, enabled);
 }
 
 /** harness id → declared effort family, from ``/v1/harnesses`` ``capabilities.effort``. */

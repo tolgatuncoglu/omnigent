@@ -5,6 +5,14 @@ import { fetchHarnessCatalog } from "./agentLabels";
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
 
 describe("fetchHarnessCatalog", () => {
+  it("distinguishes an empty usage list from a server without the capability", async () => {
+    vi.mocked(authenticatedFetch)
+      .mockResolvedValueOnce(Response.json({ data: [] }))
+      .mockResolvedValueOnce(Response.json({ data: [], usage_harnesses: [] }));
+    expect((await fetchHarnessCatalog()).usageHarnesses).toBeNull();
+    expect((await fetchHarnessCatalog()).usageHarnesses).toEqual(new Set());
+  });
+
   it("collects declared capabilities without adding native harnesses to the picker", async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       Response.json({

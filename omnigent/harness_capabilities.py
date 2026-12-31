@@ -145,7 +145,8 @@ class HarnessCapabilities:
         ``[Attached: <path>]`` marker in a user message with its own file tools.
         Enables the web composer's ``@``-file mentions and the file viewer's
         "Attach to agent" action. ``None`` makes no claim.
-    :param usage_reporting: Can report session spend or plan windows for the usage bar.
+    :param usage_reporting: Supplies session cost, billable tokens for pricing, or plan
+        windows. Context occupancy alone does not qualify.
     """
 
     integration_mode: IntegrationMode

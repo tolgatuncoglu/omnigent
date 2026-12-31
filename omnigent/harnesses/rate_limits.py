@@ -1,6 +1,8 @@
-"""Numeric subscription windows shared by native and in-process harnesses."""
+"""Subscription windows shared by native and in-process harnesses."""
 
 from __future__ import annotations
+
+from typing import Literal
 
 from typing_extensions import TypedDict
 
@@ -11,6 +13,7 @@ class RateLimitWindow(TypedDict, total=False):
     used_percent: float
     resets_at: int
     window_minutes: int
+    model: Literal["Opus", "Sonnet"]
 
 
 def rate_limit_windows(raw: object) -> list[RateLimitWindow]:
@@ -33,6 +36,9 @@ def rate_limit_windows(raw: object) -> list[RateLimitWindow]:
         minutes = entry.get("window_minutes")
         if type(minutes) is int and minutes > 0:
             window["window_minutes"] = minutes
+        model = entry.get("model")
+        if model == "Opus" or model == "Sonnet":
+            window["model"] = model
         windows.append(window)
     return windows
 
@@ -56,7 +62,12 @@ def claude_rate_limits(raw: object) -> list[RateLimitWindow]:
         ):
             used = fraction * 100
         windows.append(
-            {"used_percent": used, "resets_at": window.get("resets_at"), "window_minutes": minutes}
+            {
+                "used_percent": used,
+                "resets_at": window.get("resets_at"),
+                "window_minutes": minutes,
+                "model": {"seven_day_opus": "Opus", "seven_day_sonnet": "Sonnet"}.get(key),
+            }
         )
     return rate_limit_windows(windows)
 

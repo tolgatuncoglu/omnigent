@@ -21,6 +21,7 @@ export interface ConversationRef {
 }
 
 export interface RateLimitWindow {
+  model?: "Opus" | "Sonnet";
   usedPercent?: number;
   resetsAt?: number;
   windowMinutes?: number;

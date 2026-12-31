@@ -484,6 +484,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=False,
     ),
     # streaming=False is LIVE-VERIFIED: a bench run observed 0 text deltas.
     "qwen-native": _C(
@@ -501,6 +502,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=False,
     ),
     "kimi-native": _C(
         _IM.NATIVE_TUI,
@@ -608,7 +610,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
-        usage_reporting=True,
+        usage_reporting=False,
     ),
     # SDK / subprocess harnesses (run the vendor model directly). The first four
     # are bench-verified interrupt=streaming=True.
@@ -774,6 +776,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.FIRST_USER_PREFIX,
+        usage_reporting=False,
     ),
     "copilot": _C(
         _IM.SDK_IN_PROCESS,
@@ -804,7 +807,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
-        usage_reporting=True,
+        usage_reporting=False,
     ),
 }
 

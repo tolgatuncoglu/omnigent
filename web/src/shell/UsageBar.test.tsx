@@ -11,22 +11,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("tracks only supported live sessions, preferring plan windows to dollar totals", () => {
+it("lists every live session and gates its usage on the catalog", () => {
   vi.useFakeTimers();
   const client = new QueryClient();
   client.setQueryData(["harness-labels"], {
     usageHarnesses: new Set(["claude-native", "api"]),
     labels: { api: "API" },
   });
-  conversationRegistry
-    .acquire("unsupported")
-    .setState({ sessionHarness: "codex", sessionCostUsd: 45 });
+  for (const harness of ["goose-native", "qwen-native", "hermes"]) {
+    conversationRegistry.acquire(harness).setState({ sessionHarness: harness, sessionCostUsd: 45 });
+  }
   render(
     <QueryClientProvider client={client}>
       <UsageBar />
     </QueryClientProvider>,
   );
-  expect(screen.queryByLabelText("Agent usage")).toBeNull();
+  const bar = screen.getByLabelText("Agent usage");
+  expect(screen.getAllByLabelText("Usage unavailable")).toHaveLength(3);
+  expect(bar).not.toHaveTextContent("$45");
 
   const plan = conversationRegistry.acquire("plan");
   const api = conversationRegistry.acquire("api");
@@ -41,22 +43,38 @@ it("tracks only supported live sessions, preferring plan windows to dollar total
     });
     api.setState({ sessionHarness: "api", boundAgentName: "Research", sessionCostUsd: 0.004 });
   });
-  const bar = screen.getByLabelText("Agent usage");
-  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
   expect(bar).toHaveTextContent("Claude Code");
   expect(bar).toHaveTextContent("25% left");
   expect(bar).toHaveTextContent("Resets");
-  expect(bar).toHaveTextContent("100% left");
+  expect(bar).toHaveTextContent("100% left (stale)");
   expect(bar).not.toHaveTextContent("$32");
   expect(bar).toHaveTextContent("Research · API");
   expect(bar).toHaveTextContent("<$0.01");
   act(() => vi.advanceTimersByTime(TICK_MS));
   expect(bar).not.toHaveTextContent("25% left");
   expect(bar).toHaveTextContent("100% left");
+  act(() =>
+    plan.setState({
+      sessionRateLimits: [{ usedPercent: 10 }, { usedPercent: 50 }],
+    }),
+  );
+  expect(bar).toHaveTextContent("Primary");
+  expect(bar).toHaveTextContent("Secondary");
+  act(() =>
+    plan.setState({
+      sessionRateLimits: [
+        { windowMinutes: 10080, model: "Opus", usedPercent: 10 },
+        { windowMinutes: 10080, model: "Sonnet", usedPercent: 50 },
+      ],
+    }),
+  );
+  expect(bar).toHaveTextContent("Opus 7d");
+  expect(bar).toHaveTextContent("Sonnet 7d");
   act(() => api.setState({ sessionCostUsd: 0 }));
   expect(bar).toHaveTextContent("$0.00");
   act(() => api.setState({ sessionCostUsd: null }));
-  expect(bar).toHaveTextContent("—");
+  expect(screen.getAllByLabelText("Usage unavailable")).toHaveLength(4);
   expect(bar).not.toHaveTextContent("$0.00");
   act(() => conversationRegistry.clear());
   expect(screen.queryByLabelText("Agent usage")).toBeNull();

@@ -7863,6 +7863,14 @@
       "RateLimitWindow": {
         "description": "Provider quota, distinct from the model's token context window.",
         "properties": {
+          "model": {
+            "enum": [
+              "Opus",
+              "Sonnet"
+            ],
+            "title": "Model",
+            "type": "string"
+          },
           "resets_at": {
             "format": "int64",
             "title": "Resets At",

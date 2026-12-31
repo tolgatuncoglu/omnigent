@@ -308,8 +308,9 @@ export function parseRateLimits(raw: unknown): RateLimitWindow[] | undefined {
   const windows: RateLimitWindow[] = [];
   for (const entry of raw.slice(0, 2)) {
     if (!entry || typeof entry !== "object") continue;
-    const { used_percent, resets_at, window_minutes } = entry;
+    const { model, used_percent, resets_at, window_minutes } = entry;
     const window: RateLimitWindow = {};
+    if (model === "Opus" || model === "Sonnet") window.model = model;
     if (Number.isFinite(used_percent) && used_percent >= 0 && used_percent <= 100)
       window.usedPercent = used_percent;
     if (Number.isInteger(resets_at) && resets_at > 0 && resets_at < 1e11)
