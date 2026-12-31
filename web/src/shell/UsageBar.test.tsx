@@ -63,7 +63,7 @@ it("waits for a live harness and gates each session’s cost on the catalog", ()
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("shows the soonest reset per session and toggles all windows and low quota", () => {
+it("shows usage for the next reset and warns at 90% in the breakdown", () => {
   vi.useFakeTimers();
   const now = Math.floor(Date.now() / 1000);
   const plan = conversationRegistry.acquire("plan");
@@ -72,23 +72,24 @@ it("shows the soonest reset per session and toggles all windows and low quota", 
     sessionCostUsd: 32,
     sessionRateLimits: [
       { windowMinutes: 300, usedPercent: 32, resetsAt: now + 300 },
-      { windowMinutes: 10080, usedPercent: 58, resetsAt: now + 10 },
+      { windowMinutes: 10080, usedPercent: 98, resetsAt: now + 10 },
       { windowMinutes: 10080, model: "Opus", usedPercent: 90 },
       { windowMinutes: 10080, model: "Sonnet", usedPercent: 50 },
     ],
   });
   conversationRegistry.acquire("other").setState({
     sessionHarness: "codex-native",
-    sessionRateLimits: [{ usedPercent: 0 }, { usedPercent: 11, resetsAt: now + 600 }],
+    sessionRateLimits: [{ usedPercent: 0 }, { usedPercent: 89, resetsAt: now + 600 }],
   });
   renderBar();
   const toggle = screen.getByRole("button", { name: /Usage/ });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle.querySelector('[data-harness-icon="claude"]')).toBeInTheDocument();
   expect(toggle.querySelector('[data-harness-icon="codex"]')).toBeInTheDocument();
-  expect(toggle).toHaveTextContent(/7d.*42% left/);
-  expect(toggle).toHaveTextContent(/Secondary.*89% left/);
-  expect(toggle).not.toHaveTextContent(/68% left|100% left|Opus|\$32/);
+  expect(toggle).toHaveTextContent(/7d.*98% used/);
+  expect(toggle.querySelector("[style]")).toHaveStyle({ width: "98%" });
+  expect(toggle).toHaveTextContent(/Secondary.*89% used/);
+  expect(toggle).not.toHaveTextContent(/32% used|0% used|Opus|\$32/);
   expect(screen.queryByRole("dialog")).toBeNull();
 
   fireEvent.click(toggle);
@@ -96,22 +97,25 @@ it("shows the soonest reset per session and toggles all windows and low quota", 
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(within(panel).getAllByRole("listitem")).toHaveLength(2);
   expect(panel).toHaveTextContent("Claude Code");
-  expect(panel).toHaveTextContent(/5h.*68% left/);
-  expect(panel).toHaveTextContent(/7d.*42% left/);
+  expect(panel).toHaveTextContent("Quota used");
+  expect(panel).toHaveTextContent(/5h.*32% used/);
+  expect(panel).toHaveTextContent(/7d.*98% used/);
+  expect(panel.querySelector("[style]")).toHaveStyle({ width: "98%" });
   expect(panel).toHaveTextContent(`Resets ${formatMessageTimestamp(now + 10)}`);
-  expect(panel).toHaveTextContent(/Opus 7d.*10% left.*\(no reset time\)/);
-  expect(panel).toHaveTextContent(/Sonnet 7d.*50% left/);
-  expect(panel).toHaveTextContent(/Codex.*Primary.*100% left/);
-  expect(within(panel).getAllByText("Low quota")).toHaveLength(1);
+  expect(panel).toHaveTextContent(/Opus 7d.*90% used.*\(no reset time\)/);
+  expect(panel).toHaveTextContent(/Sonnet 7d.*50% used/);
+  expect(panel).toHaveTextContent(/Codex.*Primary.*0% used/);
+  expect(within(panel).getAllByText("Near limit")).toHaveLength(1);
 
   act(() => vi.advanceTimersByTime(TICK_MS));
-  expect(toggle).toHaveTextContent("68% left");
-  expect(panel).not.toHaveTextContent("42% left");
+  expect(toggle).toHaveTextContent("32% used");
+  expect(panel).not.toHaveTextContent("98% used");
+  expect(within(panel).getByText("Near limit")).toBeInTheDocument();
   fireEvent.click(toggle);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   act(() => plan.setState({ sessionRateLimits: [{ usedPercent: 75 }] }));
-  expect(toggle).toHaveTextContent("25% left (no reset time)");
+  expect(toggle).toHaveTextContent("75% used (no reset time)");
   act(() => plan.setState({ sessionRateLimits: [{ resetsAt: now + 60 }] }));
   expect(toggle).toHaveTextContent(`Resets ${formatMessageTimestamp(now + 60)}`);
   act(() => vi.advanceTimersByTime(TICK_MS));

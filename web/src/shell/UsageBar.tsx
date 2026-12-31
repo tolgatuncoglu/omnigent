@@ -53,13 +53,13 @@ function quotaWindow(
     : windowMinutes % 1440 === 0
       ? `${windowMinutes / 1440}d`
       : formatDuration(windowMinutes * 60);
-  const left = usedPercent === undefined ? null : Math.round(100 - usedPercent);
+  const used = usedPercent === undefined ? null : Math.round(usedPercent);
   return {
     slot,
     windowLabel: model ? `${model} ${duration}` : duration,
     resetsAt,
-    left,
-    low: left !== null && left <= 10,
+    used,
+    nearLimit: usedPercent !== undefined && usedPercent >= 90,
   };
 }
 
@@ -91,10 +91,10 @@ function SessionUsage({
   const fallback =
     cost !== null ? formatSessionCostUsd(cost) : <span aria-label="Usage unavailable">—</span>;
   const windows = (expanded ? active : active.slice(0, 1)).map(
-    ({ slot, windowLabel, resetsAt, left, low }) => (
+    ({ slot, windowLabel, resetsAt, used, nearLimit }) => (
       <span key={slot} className={cn("flex items-center gap-2", expanded && "flex-wrap")}>
         <span className="min-w-6 text-muted-foreground">{windowLabel}</span>
-        {left !== null && (
+        {used !== null && (
           <>
             <span
               aria-hidden="true"
@@ -104,22 +104,25 @@ function SessionUsage({
               )}
             >
               <span
-                className={cn("block h-full rounded-full", low ? "bg-warning-mark" : "bg-pink-400")}
-                style={{ width: `${left}%` }}
+                className={cn(
+                  "block h-full rounded-full",
+                  nearLimit ? "bg-warning-mark" : "bg-pink-400",
+                )}
+                style={{ width: `${used}%` }}
               />
             </span>
             <span
               className={cn(
                 "font-medium",
                 expanded && "min-w-16 text-right",
-                low && "text-warning-strong",
+                nearLimit && "text-warning-strong",
               )}
             >
-              {left}% left
+              {used}% used
             </span>
           </>
         )}
-        {(expanded || !resetsAt || left === null) && (
+        {(expanded || !resetsAt || used === null) && (
           <span
             className={cn(
               "text-muted-foreground",
@@ -152,8 +155,8 @@ function SessionUsage({
       <div className="flex items-center gap-2 text-sm font-semibold">
         {icon}
         <span className="truncate">{label}</span>
-        {active.some(({ low }) => low) && (
-          <Badge className="rounded-md bg-warning/15 text-xs text-warning-strong">Low quota</Badge>
+        {active.some(({ nearLimit }) => nearLimit) && (
+          <Badge className="rounded-md bg-warning/15 text-xs text-warning-strong">Near limit</Badge>
         )}
         {!windows.length && (
           <span className="ml-auto flex items-center gap-5 whitespace-nowrap">
@@ -214,7 +217,7 @@ export function UsageBar() {
         >
           <div className="flex items-center justify-between border-b px-4 py-2.5">
             <span className="text-[15px] font-semibold">Usage</span>
-            <span className="text-xs text-muted-foreground">Quota remaining</span>
+            <span className="text-xs text-muted-foreground">Quota used</span>
           </div>
           <ul className="divide-y overflow-y-auto px-4">
             {rows.map((row) => (
