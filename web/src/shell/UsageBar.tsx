@@ -1,15 +1,23 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangleIcon, ChevronDownIcon } from "lucide-react";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useConversationEntryValue } from "@/hooks/useConversationEntryState";
-import { useHosts } from "@/hooks/useHosts";
+import { type Host, useHosts } from "@/hooks/useHosts";
 import { useNowSelector } from "@/hooks/useNow";
 import { useLoadedConversation } from "@/hooks/useSidebarData";
-import { capitalizeAgentName, useHarnessLabels, useUsageHarnesses } from "@/lib/agentLabels";
+import {
+  capitalizeAgentName,
+  useHarnessLabels,
+  useIdleUsageProviders,
+  useUsageHarnesses,
+} from "@/lib/agentLabels";
 import { agentRootName } from "@/lib/forkHarness";
 import { formatSessionCostUsd } from "@/lib/formatCost";
+import { getOmnigentServerIdentity } from "@/lib/host";
+import { authenticatedFetch, getIdentityStatus, subscribeIdentity } from "@/lib/identity";
+import { parseRateLimits } from "@/lib/sse";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 import { formatDuration, formatMessageTimestamp } from "@/lib/relativeTime";
 import { isTempConvId } from "@/lib/tempConversationId";
@@ -66,25 +74,36 @@ function quotaWindow(
   };
 }
 
+type IdleReading = "loading" | "unavailable" | { observedAt: number; windows: RateLimitWindow[] };
+
+interface UsageRow {
+  session: UsageEntry;
+  label: string;
+  multiple: boolean;
+  supported: boolean;
+  provider?: string;
+}
+
 function SessionUsage({
   session: { id, harness, agent },
   label,
   multiple,
   supported,
   expanded,
-}: {
-  session: UsageEntry;
-  label: string;
-  multiple: boolean;
-  supported: boolean;
+  idle,
+}: UsageRow & {
+  idle?: IdleReading;
   expanded: boolean;
 }) {
   const cost = useConversationEntryValue(id, (state) => (supported ? state.sessionCostUsd : null));
-  const limits = useConversationEntryValue(id, (state) =>
+  const liveLimits = useConversationEntryValue(id, (state) =>
     supported ? state.sessionRateLimits : null,
   );
   const title = useLoadedConversation(id)?.title || (multiple ? id : null);
-  const now = useNowSelector((date) => date.getTime(), { enabled: !!limits });
+  const snapshot = !id && typeof idle === "object" ? idle : null;
+  const now = useNowSelector((date) => date.getTime(), { enabled: !!liveLimits || !!snapshot });
+  const fresh = snapshot && now < (snapshot.observedAt + 300) * 1000;
+  const limits = id ? liveLimits : fresh ? snapshot.windows : null;
   const active = (limits ?? [])
     .map(quotaWindow)
     .filter(({ resetsAt }) => !resetsAt || resetsAt * 1000 > now)
@@ -172,6 +191,17 @@ function SessionUsage({
           {label}
           {multiple && ` · ${title}`}
         </span>
+        {idle && (
+          <span className="text-xs font-normal text-muted-foreground" role="status">
+            {idle === "loading"
+              ? "Refreshing…"
+              : snapshot && active.length
+                ? `Checked ${formatMessageTimestamp(snapshot.observedAt, new Date(now))}`
+                : snapshot && !fresh
+                  ? "Out of date"
+                  : "Unavailable"}
+          </span>
+        )}
         {active.some(({ nearLimit }) => nearLimit) && (
           <Badge className="rounded-md bg-warning/15 text-xs text-warning-strong">Near limit</Badge>
         )}
@@ -189,13 +219,40 @@ function SessionUsage({
   );
 }
 
+function usageOwner() {
+  const identity = getIdentityStatus();
+  return identity.kind === "signedIn" ? (identity.userId ?? "local") : null;
+}
+
+function noSubscription() {
+  return () => {};
+}
+
 /** One spot per harness. Session costs can already include sub-agents. */
 export function UsageBar() {
   const snapshot = useSyncExternalStore(subscribe, liveSessions, liveSessions);
   const sessions = JSON.parse(snapshot) as UsageEntry[];
   const activeId = useChatStore((state) => state.conversationId);
   const { data: hosts = [] } = useHosts({ enabled: false });
-  const supported = useUsageHarnesses(sessions.length > 0);
+  const selectedId = useChatStore((state) => state.sessionHostId);
+  const selected = selectedId
+    ? hosts.find((host) => host.host_id === selectedId)
+    : !activeId && hosts.length === 1
+      ? hosts[0]
+      : undefined;
+  const viewer = useSyncExternalStore(
+    selected?.idle_usage_connection ? subscribeIdentity : noSubscription,
+    usageOwner,
+  );
+  const target =
+    selected?.idle_usage_connection &&
+    selected.status === "online" &&
+    viewer &&
+    selected.owner === viewer
+      ? selected
+      : undefined;
+  const providers = useIdleUsageProviders();
+  const supported = useUsageHarnesses(sessions.length > 0 || !!target);
   const labels = useHarnessLabels(sessions.length > 0);
   if (!supported) return null;
 
@@ -221,9 +278,103 @@ export function UsageBar() {
       const root = session.agent && agentRootName(session.agent);
       const display = root && root !== native?.agentName && capitalizeAgentName(root);
       const label = display && display !== name ? `${display} (${name})` : name;
-      return { session, label, multiple: entries.length > 1, supported: supported.has(harness) };
+      const candidate = providers[harness];
+      const account = target?.harness_accounts?.[candidate];
+      const provider =
+        !session.id &&
+        candidate &&
+        supported.has(harness) &&
+        target?.configured_harnesses?.[harness] === true &&
+        !target.gateway_inference?.[harness] &&
+        !account?.expired &&
+        (!account || account.kind === "chatgpt" || account.kind === "subscription")
+          ? candidate
+          : undefined;
+      return {
+        session,
+        label,
+        multiple: entries.length > 1,
+        supported: supported.has(harness),
+        provider,
+      };
     });
   });
+  const idleRows = target ? groups.flat().filter((row) => row.provider) : [];
+  // Unmount pending reads and snapshots whenever their source or idle slots change.
+  const scope =
+    target &&
+    JSON.stringify([
+      getOmnigentServerIdentity(),
+      target.host_id,
+      target.owner,
+      target.idle_usage_connection,
+      target.harness_accounts,
+      idleRows.map(({ session, provider }) => [session.harness, provider]),
+    ]);
+  return (
+    <UsageFooter
+      key={scope}
+      target={target}
+      groups={groups}
+      activeId={activeId}
+      providers={new Set(idleRows.map(({ provider }) => provider!))}
+    />
+  );
+}
+
+function UsageFooter({
+  target,
+  groups,
+  activeId,
+  providers,
+}: {
+  providers: ReadonlySet<string>;
+  target?: Host;
+  groups: UsageRow[][];
+  activeId: string | null;
+}) {
+  const [readings, setReadings] = useState<Record<string, IdleReading>>({});
+
+  const [pending] = useState(() => new Set<AbortController>());
+  useEffect(
+    () => () => {
+      for (const request of pending) request.abort();
+    },
+    [pending],
+  );
+
+  async function refresh(provider: string) {
+    if (!target?.idle_usage_connection || target.owner !== usageOwner()) return;
+    setReadings((old) => ({ ...old, [provider]: "loading" }));
+    let reading: IdleReading = "unavailable";
+    const request = new AbortController();
+    pending.add(request);
+    const timeout = setTimeout(() => request.abort(), 55_000);
+    try {
+      const response = await authenticatedFetch(
+        `/v1/hosts/${encodeURIComponent(target.host_id)}/harnesses/${encodeURIComponent(provider)}/usage/refresh?connection=${encodeURIComponent(target.idle_usage_connection)}`,
+        { method: "POST", retryRateLimited: true, signal: request.signal },
+      );
+      if (response.ok) {
+        const { windows: raw, observed_at: observedAt } = await response.json();
+        const windows = parseRateLimits(raw);
+        if (
+          windows &&
+          Number.isSafeInteger(observedAt) &&
+          observedAt > 0 &&
+          observedAt <= Date.now() / 1000 + 30
+        )
+          reading = { windows, observedAt };
+      }
+    } catch {
+      // Never display provider errors or keep an unverified prior login's reading.
+    } finally {
+      clearTimeout(timeout);
+      pending.delete(request);
+    }
+    setReadings((old) => ({ ...old, [provider]: reading }));
+  }
+
   return (
     <footer
       aria-label="Agent usage"
@@ -240,7 +391,14 @@ export function UsageBar() {
               // The registry orders live sessions from least to most recently viewed.
               const row =
                 rows.find(({ session }) => session.id === activeId) ?? rows[rows.length - 1];
-              return <SessionUsage key={row.session.harness} {...row} expanded={false} />;
+              return (
+                <SessionUsage
+                  key={row.session.harness}
+                  {...row}
+                  idle={row.provider ? readings[row.provider] : undefined}
+                  expanded={false}
+                />
+              );
             })}
           </span>
         </PopoverTrigger>
@@ -257,11 +415,28 @@ export function UsageBar() {
             <span className="text-[15px] font-semibold">Usage</span>
             <span className="text-xs text-muted-foreground">Quota used</span>
           </div>
+          {target && providers.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-2 text-xs">
+              <span className="mr-auto truncate text-muted-foreground">{target.name}</span>
+              {[...providers].map((provider) => (
+                <button
+                  type="button"
+                  key={provider}
+                  className="cursor-pointer rounded-md border bg-background px-2 py-1 font-medium hover:bg-accent disabled:opacity-50"
+                  disabled={readings[provider] === "loading"}
+                  onClick={() => void refresh(provider)}
+                >
+                  Refresh {capitalizeAgentName(provider)}
+                </button>
+              ))}
+            </div>
+          )}
           <ul className="divide-y overflow-y-auto px-4">
             {groups.flat().map((row) => (
               <SessionUsage
                 key={row.session.id ?? `idle:${row.session.harness}`}
                 {...row}
+                idle={row.provider ? readings[row.provider] : undefined}
                 expanded
               />
             ))}

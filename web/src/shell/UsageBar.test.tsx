@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { Host } from "@/hooks/useHosts";
 import { TICK_MS } from "@/hooks/useNow";
+import * as identity from "@/lib/identity";
 import { formatMessageTimestamp } from "@/lib/relativeTime";
 import { bindConversationForTest } from "@/store/chatStore";
 import { conversationRegistry } from "@/store/conversationRegistry";
@@ -16,11 +17,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderBar(hosts: Pick<Host, "configured_harnesses">[] = []) {
+function renderBar(hosts: Partial<Host>[] = []) {
   const client = new QueryClient();
   client.setQueryData(["hosts", { includeSandbox: true }], hosts, { updatedAt: 1 });
   client.setQueryData(["harness-labels"], {
     usageHarnesses: new Set(["claude-native", "claude-sdk", "codex-native", "pi"]),
+    idleUsageProviders: {
+      "claude-native": "claude",
+      "claude-sdk": "claude",
+      "codex-native": "codex",
+      codex: "codex",
+    },
     labels: { "claude-sdk": "Claude SDK", pi: "Pi" },
   });
   render(
@@ -28,6 +35,7 @@ function renderBar(hosts: Pick<Host, "configured_harnesses">[] = []) {
       <UsageBar />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 it("keeps one spot per configured harness through session switches and eviction", () => {
@@ -181,4 +189,140 @@ it("shows usage for the next reset and warns at 90% in the breakdown", () => {
   expect(toggle).toHaveTextContent(`Resets ${formatMessageTimestamp(now + 60)}`);
   act(() => vi.advanceTimersByTime(TICK_MS));
   expect(toggle).toHaveTextContent("$32.00");
+});
+
+const laptop: Host = {
+  host_id: "laptop",
+  name: "Laptop",
+  status: "online",
+  owner: "owner",
+  idle_usage_connection: "123",
+  configured_harnesses: {
+    "claude-native": true,
+    "claude-sdk": true,
+    "codex-native": true,
+    pi: true,
+  },
+};
+
+function idleResponse() {
+  const now = Math.floor(Date.now() / 1000);
+  return Response.json({
+    observed_at: now,
+    windows: [{ used_percent: 91, window_minutes: 300, resets_at: now + 3600 }],
+  });
+}
+
+it("refreshes just one idle login on demand and expires the shared reading", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(identity, "getIdentityStatus").mockReturnValue({ kind: "signedIn", userId: null });
+  const fetch = vi
+    .spyOn(identity, "authenticatedFetch")
+    .mockResolvedValueOnce(idleResponse())
+    .mockResolvedValueOnce(Response.json({ windows: [], observed_at: null }));
+  renderBar([{ ...laptop, owner: "local" }]);
+  const strip = screen.getByRole("button", { name: /Usage/ });
+  fireEvent.click(strip);
+  const panel = screen.getByRole("dialog");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(panel).toHaveTextContent("Laptop");
+  expect(within(panel).getAllByRole("button")).toHaveLength(2);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Claude" }));
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(
+    "/v1/hosts/laptop/harnesses/claude/usage/refresh?connection=123",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(within(strip).getAllByText("91% used")).toHaveLength(2);
+  expect(within(panel).getAllByText(/Checked/)).toHaveLength(2);
+  expect(within(panel).getAllByText("Near limit")).toHaveLength(2);
+  expect(within(panel).getByTitle("Codex")).not.toHaveTextContent("91%");
+  act(() => vi.advanceTimersByTime(300_000 + TICK_MS));
+  expect(strip).not.toHaveTextContent("91%");
+  expect(panel).toHaveTextContent("Out of date");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Claude" }));
+  });
+  expect(panel).toHaveTextContent("Unavailable");
+});
+
+it.each([
+  [laptop, { ...laptop, host_id: "another" }],
+  [{ ...laptop, owner: "other" }],
+  [{ ...laptop, status: "offline" as const }],
+  [{ ...laptop, idle_usage_connection: undefined }],
+  [
+    {
+      ...laptop,
+      configured_harnesses: { pi: true, "claude-sdk": true },
+      harness_accounts: { claude: { kind: "api_key" as const } },
+    },
+  ],
+])("requires an unambiguous eligible owned connection (%#)", (...hosts) => {
+  vi.spyOn(identity, "getIdentityStatus").mockReturnValue({ kind: "signedIn", userId: "owner" });
+  renderBar(hosts);
+  fireEvent.click(screen.getByRole("button", { name: /Usage/ }));
+  expect(screen.queryByRole("button", { name: /Refresh/ })).toBeNull();
+});
+
+it("drops snapshots and late replies on account and host changes without replacing live usage", async () => {
+  vi.spyOn(identity, "getIdentityStatus").mockReturnValue({ kind: "signedIn", userId: "owner" });
+  let complete!: (value: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    complete = resolve;
+  });
+  const fetch = vi
+    .spyOn(identity, "authenticatedFetch")
+    .mockResolvedValueOnce(idleResponse())
+    .mockReturnValueOnce(delayed);
+  const other = { ...laptop, host_id: "desktop", name: "Desktop" };
+  bindConversationForTest("live", {
+    sessionHarness: "claude-sdk",
+    sessionHostId: "laptop",
+    sessionRateLimits: [{ usedPercent: 37 }],
+  });
+  const client = renderBar([other, laptop]);
+  function refreshClaude() {
+    fireEvent.click(screen.getByRole("button", { name: /Usage/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Claude" }));
+  }
+  refreshClaude();
+  await screen.findAllByText("91% used");
+  expect(within(screen.getByRole("dialog")).getByTitle("Claude SDK")).toHaveTextContent("37% used");
+  expect(within(screen.getByRole("dialog")).getByTitle("Claude Code")).toHaveTextContent(
+    "91% used",
+  );
+  client.setQueryData(
+    ["hosts", { includeSandbox: true }],
+    [
+      other,
+      {
+        ...laptop,
+        harness_accounts: { claude: { kind: "subscription", email: "new@example.test" } },
+      },
+    ],
+  );
+  await screen.findByRole("button", { name: /Usage/, expanded: false });
+  expect(screen.queryByText("91% used")).toBeNull();
+  refreshClaude();
+  expect(screen.getByRole("button", { name: "Refresh Claude" })).toBeDisabled();
+  act(() =>
+    bindConversationForTest("next", {
+      sessionHarness: "codex-native",
+      sessionHostId: "desktop",
+      sessionCostUsd: 1,
+    }),
+  );
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  await act(async () => complete(idleResponse()));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const strip = screen.getByRole("button", { name: /Usage/ });
+  expect(strip).not.toHaveTextContent("91%");
+  expect(strip).toHaveTextContent("37% used");
+  expect(strip).toHaveTextContent("$1.00");
+  fireEvent.click(strip);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Desktop");
 });

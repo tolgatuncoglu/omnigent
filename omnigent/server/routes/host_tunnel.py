@@ -81,6 +81,7 @@ from omnigent.host.frames import (
     HostModelOptionsResultFrame,
     HostPluginsResultFrame,
     HostProbeAccountsResultFrame,
+    HostProbeUsageResultFrame,
     HostRecoverSessionsFrame,
     HostRefreshHarnessesResultFrame,
     HostRemoveWorktreeResultFrame,
@@ -1346,6 +1347,14 @@ async def _receive_loop(
                         "gateway_inference": frame.gateway_inference,
                         "error": frame.error,
                     }
+                )
+            continue
+
+        if isinstance(frame, HostProbeUsageResultFrame):
+            usage_future = conn.pending_usage_probes.pop(frame.request_id, None)
+            if usage_future is not None and not usage_future.done():
+                usage_future.set_result(
+                    {"windows": frame.windows, "observed_at": frame.observed_at}
                 )
             continue
 

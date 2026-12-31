@@ -372,6 +372,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_BASH_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        idle_usage_provider="claude",
         usage_reporting=True,
     ),
     "codex-native": _C(
@@ -389,6 +390,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        idle_usage_provider="codex",
         usage_reporting=True,
     ),
     # streaming is declared True unless a live bench run proves a harness does
@@ -626,6 +628,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         streaming=True,
         instruction_delivery=_ID.COMPOSED_SESSION_SNAPSHOT,
         workspace_file_mentions=True,
+        idle_usage_provider="claude",
         usage_reporting=True,
     ),
     "codex": _C(
@@ -639,6 +642,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        idle_usage_provider="codex",
         usage_reporting=True,
     ),
     # Genie Code CLI serves codex's app-server protocol; it signs in and picks

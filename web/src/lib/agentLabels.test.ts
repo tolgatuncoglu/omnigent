@@ -17,6 +17,7 @@ describe("fetchHarnessCatalog", () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       Response.json({
         usage_harnesses: ["claude-native"],
+        idle_usage_providers: { "claude-sdk": "claude", "claude-native": "claude" },
         data: [
           {
             id: "claude-sdk",
@@ -33,6 +34,10 @@ describe("fetchHarnessCatalog", () => {
 
     expect(catalog.fileMentionHarnesses).toEqual(new Set(["claude-sdk"]));
     expect(catalog.usageHarnesses).toEqual(new Set(["claude-native", "claude-sdk"]));
+    expect(catalog.idleUsageProviders).toEqual({
+      "claude-sdk": "claude",
+      "claude-native": "claude",
+    });
     expect(catalog.labels["claude-native"]).toBeUndefined();
   });
 });

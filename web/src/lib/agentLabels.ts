@@ -58,6 +58,7 @@ const ACP_INTEGRATION_MODE = "acp-subprocess";
 interface HarnessCatalogWire {
   data?: HarnessCatalogRow[];
   usage_harnesses?: string[];
+  idle_usage_providers?: Record<string, string>;
   // Setup steps keyed by EVERY harness spelling a session may declare (native
   // wrappers + installable non-picker ids), not just the picker rows in `data`.
   setup_steps?: Record<string, SetupStepWire[]>;
@@ -76,6 +77,7 @@ export interface HarnessCatalog {
   fileMentionHarnesses: ReadonlySet<string>;
   /** Null on older servers with no usage declarations. */
   usageHarnesses: ReadonlySet<string> | null;
+  idleUsageProviders: Record<string, string>;
 }
 
 /** Pull each row's declared effort family; rows without one are skipped. */
@@ -115,6 +117,7 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
     acpHarnesses,
     effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
     fileMentionHarnesses,
+    idleUsageProviders: body.idle_usage_providers ?? {},
     usageHarnesses:
       Array.isArray(body.usage_harnesses) || usageHarnesses.size ? usageHarnesses : null,
   };
@@ -223,6 +226,10 @@ export function useFileMentionHarnesses(enabled = true): ReadonlySet<string> {
 }
 
 const NO_EFFORT_FAMILIES: Record<string, string> = {};
+
+export function useIdleUsageProviders(): Record<string, string> {
+  return useHarnessCatalog((catalog) => catalog.idleUsageProviders, {}, false);
+}
 
 /** Includes native session ids that are absent from the picker. */
 export function useUsageHarnesses(enabled: boolean): ReadonlySet<string> | null {
