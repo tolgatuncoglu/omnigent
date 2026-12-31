@@ -5,6 +5,8 @@ the commit I am handing you, and who reviewed it?” Freeze the acceptance crite
 before dispatch. Have a runner execute the checks and a server derive readiness
 from the resulting receipt and an independent review. Keep merging human.
 
+Line numbers in this document refer to commit `6bd58803`.
+
 ## Why this matters
 
 Polly sends acceptance text inside the implementation prompt. Its instructions
@@ -178,17 +180,30 @@ registry data or output into shell strings. Treat contract commands as
 human-approved code. Execute their exact bytes without templating, concatenation
 or a generated `cd` prefix.
 
-### One policy decision per command
+### One evaluation per command
 
 The shell adapter describes the tool and forwards to `_os_env.shell`
-(`omnigent/tools/builtins/os_env.py:349-379`). The background helper documents
-a server-side wait for ASK, while its caller comments that ASK is denied
-(`omnigent/runner/tool_dispatch.py:11231-11233,11375-11378`). Verification
-relies on the server wait. For an editable session the endpoint can hold a
-tool-call ASK and return ALLOW or DENY. Read-only callers can receive a raw
-ASK (`omnigent/server/routes/sessions/routes_hooks.py:1454-1465,1483-1496,1526-1545`).
-A raw ASK never authorizes execution, consistent with the helper's response
-check (`omnigent/runner/tool_dispatch.py:11253-11258`).
+(`omnigent/tools/builtins/os_env.py:349-379`). In the background,
+`_evaluate_async_tool_call_policy` waits for the server to resolve ASK.
+Its caller, `_spawn_async_tool`, treats any unresolved ASK as a denial
+(`omnigent/runner/tool_dispatch.py:11231-11233,11375-11378`).
+
+For each POST, use the runner's authenticated `server_client`
+(`_server_client_factory`, `omnigent/runner/_entry.py:2201-2204,2233`).
+The runner's HTTP identity, which may be a service account, must have edit
+access to the owning Polly session. With permissions enabled, `evaluate_policy`
+derives `is_read_only=False` from effective `LEVEL_EDIT` or higher, checking
+parent access for a child session
+(`omnigent/server/routes/sessions/routes_hooks.py:1144-1165`).
+For per-user policy rules, `evaluate_policy` uses the recorded turn initiator
+as the actor and falls back to the HTTP caller
+(`omnigent/server/routes/sessions/routes_hooks.py:1411-1426`).
+
+When a tool call triggers ASK, `evaluate_policy` returns the raw ASK to a
+read-only caller. For a caller with edit access, the server rechecks the
+policy. If it still returns ASK, `_hold_native_ask_gate` waits for a decision
+and the endpoint returns ALLOW or DENY
+(`omnigent/server/routes/sessions/routes_hooks.py:1454-1465,1483-1498,1526-1545`).
 
 1. Evaluate the outer `sys_verify_run` under its own name. It takes identifiers
    only. Keep it out of `shell_tools` and `ask_on_os_tools` because neither
@@ -197,16 +212,25 @@ check (`omnigent/runner/tool_dispatch.py:11253-11258`).
    owning session with `arguments.command` equal to that command and the
    bounded timeout. In both foreground and background, POST a fresh
    `PHASE_TOOL_CALL` with that exact name and argument object directly to
-   `/v1/sessions/{id}/policies/evaluate` before execution
-   (`omnigent/server/routes/sessions/routes_hooks.py:1103-1127`). Never reuse
-   the conditional skip at `omnigent/runner/tool_dispatch.py:11379-11395`.
-   Missing `server_client` or `conversation_id` must block execution.
-   Wait for the server to resolve ASK. A returned ASK, denial, timeout or
-   evaluation error blocks the attempt. Never invoke the adapter directly
-   or carry one approval across commands.
-3. This preserves `ask_on_os_tools` approval for each shell call
-   (`omnigent/policies/builtins/safety.py:389-396,431-442`). GitHub policy
-   parses `arguments.command` only for configured shell names
+   `/v1/sessions/{id}/policies/evaluate` before execution. The route for
+   `evaluate_policy` starts at `/sessions/{session_id}`
+   (`omnigent/server/routes/sessions/routes_hooks.py:1105-1127`).
+   `app.include_router` mounts `create_sessions_router` under `/v1`
+   (`omnigent/server/app.py:5553-5554,5619-5621`).
+   Never reuse the conditional skip in `_spawn_async_tool`
+   (`omnigent/runner/tool_dispatch.py:11379-11395`). Missing `server_client`
+   or `conversation_id` must block execution. Wait for the server to resolve
+   ASK. A raw ASK, denial, timeout or evaluation error blocks the attempt,
+   consistent with `_evaluate_async_tool_call_policy`
+   (`omnigent/runner/tool_dispatch.py:11253-11272`).
+   Never invoke the adapter directly or reuse a previous verdict.
+3. The policy decides whether to prompt again. A policy can record an
+   approval checkpoint. When `evaluate_policy` rechecks a later ASK against
+   that checkpoint, it can return ALLOW or DENY without another prompt
+   (`omnigent/server/routes/sessions/routes_hooks.py:1466-1482,1546-1548`).
+   The stateless `ask_on_os_tools` asks again for every `sys_os_shell` call
+   (`omnigent/policies/builtins/safety.py:389-395,431-442,478-482`).
+4. GitHub policy parses `arguments.command` only for configured shell names
    (`omnigent/policies/builtins/github.py:1922-1924,2179-2185`).
    The documented default is `["sys_os_shell"]` (`docs/POLICIES.md:403`).
    The implementation defaults to a broader set including that name
