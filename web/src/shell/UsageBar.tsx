@@ -1,13 +1,19 @@
 import { useSyncExternalStore } from "react";
-import { GaugeIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
+import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
+import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useConversationEntryValue } from "@/hooks/useConversationEntryState";
-import { useNow } from "@/hooks/useNow";
+import { useNowSelector } from "@/hooks/useNow";
 import { useLoadedConversation } from "@/hooks/useSidebarData";
-import { useHarnessLabels, useUsageHarnesses } from "@/lib/agentLabels";
+import { capitalizeAgentName, useHarnessLabels, useUsageHarnesses } from "@/lib/agentLabels";
+import { agentRootName } from "@/lib/forkHarness";
 import { formatSessionCostUsd } from "@/lib/formatCost";
 import { nativeCodingAgentForHarness } from "@/lib/nativeCodingAgents";
 import { formatDuration, formatMessageTimestamp } from "@/lib/relativeTime";
+import { isTempConvId } from "@/lib/tempConversationId";
 import type { RateLimitWindow } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { conversationRegistry } from "@/store/conversationRegistry";
 
 function subscribe(notify: () => void) {
@@ -19,66 +25,146 @@ function subscribe(notify: () => void) {
   };
 }
 
+interface LiveSession {
+  id: string;
+  harness: string;
+  agent: string | null;
+}
+
 // A stable primitive keeps streamed text from re-rendering the bar.
 function liveSessions() {
   return JSON.stringify(
     conversationRegistry.all().flatMap((entry) => {
-      const { sessionHarness, boundAgentName, subAgentName } = entry.getState();
-      return entry.disposed
-        ? []
-        : [{ id: entry.id, harness: sessionHarness ?? "", agent: subAgentName ?? boundAgentName }];
+      const { sessionHarness, boundAgentName, subAgentName, conversationLoadError } =
+        entry.getState();
+      if (entry.disposed || isTempConvId(entry.id) || !sessionHarness || conversationLoadError)
+        return [];
+      return [{ id: entry.id, harness: sessionHarness, agent: subAgentName ?? boundAgentName }];
     }),
   );
 }
 
-function PlanUsage({ limits }: { limits: RateLimitWindow[] }) {
-  const now = useNow();
-  const active = limits
-    .map((limit, position) => ({ ...limit, slot: position === 0 ? "Primary" : "Secondary" }))
-    .filter(({ resetsAt }) => !resetsAt || resetsAt * 1000 > now.getTime());
-  if (!active.length) return <span>Awaiting update</span>;
-  return active.map(({ slot, model, windowMinutes, usedPercent, resetsAt }) => {
-    const remaining = usedPercent === undefined ? null : Math.round(100 - usedPercent);
-    const duration = !windowMinutes
-      ? slot
-      : windowMinutes % 1440 === 0
-        ? `${windowMinutes / 1440}d`
-        : formatDuration(windowMinutes * 60);
-    return (
-      <span key={slot} className="inline-flex items-center gap-1.5">
-        {model ? `${model} ${duration}` : duration}
-        {remaining !== null && (
-          <>
-            <span aria-hidden="true" className="h-1 w-9 overflow-hidden rounded-full bg-muted">
-              <span className="block h-full bg-primary" style={{ width: `${remaining}%` }} />
-            </span>
-            <span className="text-foreground">
-              {remaining}% left{!resetsAt && " (stale)"}
-            </span>
-          </>
-        )}
-        {resetsAt && <span>Resets {formatMessageTimestamp(resetsAt, now)}</span>}
-      </span>
-    );
-  });
+function quotaWindow(
+  { model, windowMinutes, usedPercent, resetsAt }: RateLimitWindow,
+  slot: number,
+) {
+  const duration = !windowMinutes
+    ? (["Primary", "Secondary"][slot] ?? `Window ${slot + 1}`)
+    : windowMinutes % 1440 === 0
+      ? `${windowMinutes / 1440}d`
+      : formatDuration(windowMinutes * 60);
+  const left = usedPercent === undefined ? null : Math.round(100 - usedPercent);
+  return {
+    slot,
+    windowLabel: model ? `${model} ${duration}` : duration,
+    resetsAt,
+    left,
+    low: left !== null && left <= 10,
+  };
 }
 
-function SessionUsage({ id, label, supported }: { id: string; label: string; supported: boolean }) {
+function SessionUsage({
+  session: { id, harness, agent },
+  label,
+  supported,
+  expanded,
+}: {
+  session: LiveSession;
+  label: string;
+  supported: boolean;
+  expanded: boolean;
+}) {
   const cost = useConversationEntryValue(id, (state) => (supported ? state.sessionCostUsd : null));
   const limits = useConversationEntryValue(id, (state) =>
     supported ? state.sessionRateLimits : null,
   );
   const title = useLoadedConversation(id)?.title;
+  const now = useNowSelector((date) => date.getTime(), { enabled: !!limits });
+  const active = (limits ?? [])
+    .map(quotaWindow)
+    .filter(({ resetsAt }) => !resetsAt || resetsAt * 1000 > now)
+    .sort((first, second) => (first.resetsAt ?? Infinity) - (second.resetsAt ?? Infinity));
+
+  const icon = (
+    <ComposerAgentIcon agent={{ name: agent ?? harness, harness }} className="size-[18px]" />
+  );
+  const fallback =
+    cost !== null ? formatSessionCostUsd(cost) : <span aria-label="Usage unavailable">—</span>;
+  const windows = (expanded ? active : active.slice(0, 1)).map(
+    ({ slot, windowLabel, resetsAt, left, low }) => (
+      <span key={slot} className={cn("flex items-center gap-2", expanded && "flex-wrap")}>
+        <span className="min-w-6 text-muted-foreground">{windowLabel}</span>
+        {left !== null && (
+          <>
+            <span
+              aria-hidden="true"
+              className={cn(
+                "overflow-hidden rounded-full bg-foreground/20",
+                expanded ? "h-[7px] min-w-12 flex-1" : "h-[5px] w-[46px]",
+              )}
+            >
+              <span
+                className={cn("block h-full rounded-full", low ? "bg-warning-mark" : "bg-pink-400")}
+                style={{ width: `${left}%` }}
+              />
+            </span>
+            <span
+              className={cn(
+                "font-medium",
+                expanded && "min-w-16 text-right",
+                low && "text-warning-strong",
+              )}
+            >
+              {left}% left
+            </span>
+          </>
+        )}
+        {(expanded || !resetsAt || left === null) && (
+          <span
+            className={cn(
+              "text-muted-foreground",
+              expanded && "ml-auto min-w-40 text-right text-xs",
+            )}
+          >
+            {resetsAt
+              ? `Resets ${formatMessageTimestamp(resetsAt, new Date(now))}`
+              : " (no reset time)"}
+          </span>
+        )}
+      </span>
+    ),
+  );
+
+  if (!expanded) {
+    return (
+      <span
+        title={title ? `${label} · ${title}` : label}
+        className="flex shrink-0 items-center gap-2 px-4"
+      >
+        {icon}
+        <span className="sr-only">{label}</span>
+        {windows.length ? windows : fallback}
+      </span>
+    );
+  }
   return (
-    <li className="flex shrink-0 items-center gap-2 px-3" title={title ?? label}>
-      <span className="max-w-48 truncate font-medium text-foreground">{label}</span>
-      {limits ? (
-        <PlanUsage limits={limits} />
-      ) : cost !== null ? (
-        <span>{formatSessionCostUsd(cost)} session cost</span>
-      ) : (
-        <span aria-label="Usage unavailable">—</span>
-      )}
+    <li title={title ?? label} className="space-y-1.5 py-3">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        {icon}
+        <span className="truncate">{label}</span>
+        {active.some(({ low }) => low) && (
+          <Badge className="rounded-md bg-warning/15 text-xs text-warning-strong">Low quota</Badge>
+        )}
+        {!windows.length && (
+          <span className="ml-auto flex items-center gap-5 whitespace-nowrap">
+            {cost !== null && (
+              <span className="text-xs font-normal text-muted-foreground">Session cost</span>
+            )}
+            {fallback}
+          </span>
+        )}
+      </div>
+      {windows}
     </li>
   );
 }
@@ -86,25 +172,57 @@ function SessionUsage({ id, label, supported }: { id: string; label: string; sup
 /** One entry per live session. Parent costs already include sub-agents. */
 export function UsageBar() {
   const snapshot = useSyncExternalStore(subscribe, liveSessions, liveSessions);
-  const sessions = JSON.parse(snapshot) as { id: string; harness: string; agent: string | null }[];
+  const sessions = JSON.parse(snapshot) as LiveSession[];
   const supported = useUsageHarnesses(sessions.length > 0);
   const labels = useHarnessLabels(sessions.length > 0);
   if (!sessions.length || !supported) return null;
+
+  const rows = sessions.map((session) => {
+    const { harness, agent } = session;
+    const native = nativeCodingAgentForHarness(harness);
+    const name = native?.displayName ?? labels[harness] ?? harness;
+    const root = agent && agentRootName(agent);
+    const display = root && root !== native?.agentName && capitalizeAgentName(root);
+    const label = display && display !== name ? `${display} (${name})` : name;
+    return { session, label, supported: supported.has(harness) };
+  });
   return (
     <footer
       aria-label="Agent usage"
-      className="flex shrink-0 items-center border-t border-border/60 px-3 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] text-xs text-muted-foreground"
+      className="min-w-0 shrink-0 border-t bg-sidebar pb-[env(safe-area-inset-bottom)]"
     >
-      <GaugeIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      <ul className="flex min-w-0 divide-x overflow-x-auto whitespace-nowrap tabular-nums">
-        {sessions.map(({ id, harness, agent }) => {
-          const native = nativeCodingAgentForHarness(harness);
-          const name = native?.displayName ?? labels[harness] ?? (harness || agent || "Session");
-          const label =
-            agent && agent !== native?.agentName && agent !== name ? `${agent} · ${name}` : name;
-          return <SessionUsage key={id} id={id} label={label} supported={supported.has(harness)} />;
-        })}
-      </ul>
+      <Popover>
+        <PopoverTrigger className="group flex h-[38px] w-full cursor-pointer items-center px-3 text-[13px] font-medium tabular-nums">
+          <span className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-muted-foreground group-hover:bg-accent group-aria-expanded:bg-accent group-aria-expanded:text-foreground">
+            Usage{" "}
+            <ChevronDownIcon aria-hidden="true" className="size-4 group-aria-expanded:rotate-180" />
+          </span>
+          <span className="flex min-w-0 divide-x overflow-x-auto whitespace-nowrap">
+            {rows.map((row) => (
+              <SessionUsage key={row.session.id} {...row} expanded={false} />
+            ))}
+          </span>
+        </PopoverTrigger>
+        <PopoverContent
+          side="top"
+          align="start"
+          alignOffset={14}
+          sideOffset={12}
+          collisionPadding={12}
+          aria-label="Usage breakdown"
+          className="max-h-(--radix-popover-content-available-height) w-[min(32rem,var(--radix-popover-content-available-width))] gap-0 rounded-2xl p-0 text-[13px] tabular-nums"
+        >
+          <div className="flex items-center justify-between border-b px-4 py-2.5">
+            <span className="text-[15px] font-semibold">Usage</span>
+            <span className="text-xs text-muted-foreground">Quota remaining</span>
+          </div>
+          <ul className="divide-y overflow-y-auto px-4">
+            {rows.map((row) => (
+              <SessionUsage key={row.session.id} {...row} expanded />
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
     </footer>
   );
 }
