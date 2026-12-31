@@ -1466,17 +1466,27 @@ class _SharedSseEncodings:
         self._entries: OrderedDict[tuple[int, bool], tuple[dict[str, Any], str]] = OrderedDict()
 
     def encode(
-        self, event: dict[str, Any], event_type: str, *, without_bound_device: bool = False
+        self,
+        event: dict[str, Any],
+        event_type: str,
+        *,
+        without_bound_device: bool = False,
+        without_rate_limits: bool = False,
     ) -> str:
         """Validate and format *event* once; return the cached string after that.
 
         :param event: A published session-stream event dict.
         :param event_type: Its ``type``.
+        :param without_rate_limits: Hide account windows from other session viewers.
         :param without_bound_device: Encode the view of a browser action for viewers who
             don't own the session, without its bound desktop. A browser action naming a
             device is encoded once, without it; the owner's view swaps in just the device.
         :returns: The SSE message for the wire, as :func:`_format_sse` writes it.
         """
+        if without_rate_limits and event_type == "session.usage" and event.get("rate_limits"):
+            return self._cached(
+                event, True, lambda: self._format(event, event_type, rate_limits=None)
+            )
         device = event.get("bound_device") if event_type == "browser.action_request" else None
         if device is None:
             return self._cached(event, False, lambda: self._format(event, event_type))
@@ -11701,6 +11711,7 @@ async def _stream_live_events(
     viewer_idle: bool = False,
     presence_root_id: str | None = None,
     viewer_owns_session: Callable[[], Awaitable[bool]] | None = None,
+    show_rate_limits: bool = False,
 ) -> AsyncIterator[str]:
     """
     Yield SSE-formatted events from the conversation's live stream.
@@ -11772,6 +11783,7 @@ async def _stream_live_events(
     :param viewer_owns_session: Whether this viewer owns the session, asked at most
         once, when a browser action names its bound desktop. Only the owner sees that
         device; ``None`` shows it to no one.
+    :param show_rate_limits: Only the session owner sees account-wide subscription usage.
     :returns: An async iterator of SSE message strings.
     :raises ValueError: If *viewer_user_id* is set without
         *presence_root_id* — a per-conversation presence scope would
@@ -11814,7 +11826,9 @@ async def _stream_live_events(
                     )
                 # Validated and encoded once per published event, then shared
                 # by every viewer of the session.
-                wire = _shared_sse_encodings.encode(event, event_type)
+                wire = _shared_sse_encodings.encode(
+                    event, event_type, without_rate_limits=not show_rate_limits
+                )
                 if event_type == "browser.action_request" and event.get("bound_device"):
                     if owns_session is None:
                         owns_session = viewer_owns_session is not None and (

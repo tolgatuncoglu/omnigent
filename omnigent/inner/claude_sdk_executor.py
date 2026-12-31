@@ -64,6 +64,7 @@ from omnigent.databricks_ai_gateway import (
     is_ug_route,
     with_gateway_attribution_lines,
 )
+from omnigent.harnesses.rate_limits import claude_rate_limits
 from omnigent.inner import _proc
 from omnigent.inner.bundle_skills import (
     ensure_bundle_plugin_manifest,
@@ -4976,6 +4977,7 @@ class ClaudeSDKExecutor(Executor):
         # CLI can render text chunks and tool-call progress in real time.
         response_text = ""
         turn_usage: dict[str, Any] | None = None  # type: ignore[explicit-any]
+        reported_limits: dict[str, dict[str, object]] = {}
         # The concrete model the SDK reports on its assistant messages, e.g.
         # ``"claude-opus-4-8"``. Captured from the stream because the resolved
         # config ``model`` is ``None`` when the spec pins none and the gateway
@@ -5152,6 +5154,13 @@ class ClaudeSDKExecutor(Executor):
                         message = next_task.result()
                     except StopAsyncIteration:
                         break
+                    if (info := getattr(message, "rate_limit_info", None)) is not None:
+                        if isinstance(info.rate_limit_type, str):
+                            reported_limits[info.rate_limit_type] = {
+                                "utilization": info.utilization,
+                                "resets_at": info.resets_at,
+                            }
+                        continue
                     if isinstance(message, _StreamEvent):
                         got_stream_events = True
                         stream_evt = cast(_StreamEventObj, message)
@@ -5645,6 +5654,9 @@ class ClaudeSDKExecutor(Executor):
             client_state.last_context_tokens = (
                 turn_usage.get("context_tokens") if turn_usage is not None else None
             )
+
+        if rate_limits := claude_rate_limits(reported_limits):
+            turn_usage = {**(turn_usage or {}), "rate_limits": rate_limits}
 
         if client_state is not None and client_state.interrupted:
             # The CLI's result for an interrupted query is not a turn outcome. Its compaction

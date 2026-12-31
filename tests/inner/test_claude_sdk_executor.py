@@ -7407,6 +7407,30 @@ async def _run_usage_turns(turn_scripts: list[list[object]]) -> list[dict]:
 
 
 @pytest.mark.asyncio
+async def test_rate_limit_event_reports_plan_window_separately_from_context() -> None:
+    from claude_agent_sdk.types import RateLimitEvent, RateLimitInfo
+
+    info = RateLimitInfo(
+        "allowed_warning", rate_limit_type="five_hour", utilization=0.83, resets_at=2_000_000_000
+    )
+    weekly = RateLimitInfo("allowed", rate_limit_type="seven_day", resets_at=2_000_040_000)
+    (usage,) = await _run_usage_turns(
+        [
+            [
+                RateLimitEvent(info, uuid="event", session_id="session"),
+                RateLimitEvent(weekly, uuid="weekly", session_id="session"),
+                _sdk_result({"input_tokens": 12, "output_tokens": 4}, num_turns=1),
+            ]
+        ]
+    )
+    assert usage["rate_limits"] == [
+        {"window_minutes": 300, "used_percent": 83, "resets_at": 2_000_000_000},
+        {"window_minutes": 10_080, "resets_at": 2_000_040_000},
+    ]
+    assert usage["total_tokens"] == 16
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True], ids=["non_streaming", "streaming"])
 async def test_context_tokens_measure_last_main_call_with_subagent_traffic(
     streaming: bool,

@@ -173,6 +173,7 @@ def test_optional_bench_capabilities_default_to_unknown() -> None:
         "shell_tool_prompt": None,
         "instruction_delivery": "unknown",
         "workspace_file_mentions": None,
+        "usage_reporting": None,
     }
 
 
@@ -206,6 +207,8 @@ def test_community_capabilities_cannot_override_builtin() -> None:
 def test_catalog_rows_include_capabilities() -> None:
     rows = harness_catalog()
     caps = harness_capabilities()
+    for name in ("claude-sdk", "claude-native", "codex", "codex-native", "openai-agents"):
+        assert caps[name].as_dict()["usage_reporting"] is True
     for row in rows:
         if row["id"] in caps:
             assert "capabilities" in row, row["id"]

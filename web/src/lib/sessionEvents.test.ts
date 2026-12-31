@@ -1101,6 +1101,24 @@ describe("response.elicitation_resolved (FLAT envelope)", () => {
 });
 
 describe("session.usage (FLAT envelope)", () => {
+  it("accepts quota-only updates and ignores malformed windows", () => {
+    const out = parse("session.usage", {
+      type: "session.usage",
+      conversation_id: "conv_abc",
+      rate_limits: [
+        { used_percent: 0, window_minutes: 300, resets_at: 2000000000 },
+        { used_percent: 101 },
+      ],
+    });
+    expect(out).toEqual([
+      {
+        type: "session_usage",
+        conversationId: "conv_abc",
+        rateLimits: [{ usedPercent: 0, windowMinutes: 300, resetsAt: 2000000000 }],
+      },
+    ]);
+  });
+
   it("lifts conversation_id and context_tokens", () => {
     const out = parse("session.usage", {
       type: "session.usage",

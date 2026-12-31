@@ -5,14 +5,15 @@ import { fetchHarnessCatalog } from "./agentLabels";
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
 
 describe("fetchHarnessCatalog", () => {
-  it("collects the rows that declare workspace_file_mentions", async () => {
+  it("collects declared capabilities without adding native harnesses to the picker", async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       Response.json({
+        usage_harnesses: ["claude-native"],
         data: [
           {
             id: "claude-sdk",
             label: "Claude SDK",
-            capabilities: { workspace_file_mentions: true },
+            capabilities: { workspace_file_mentions: true, usage_reporting: true },
           },
           { id: "codex", label: "Codex", capabilities: { workspace_file_mentions: null } },
           { id: "pi", label: "Pi" },
@@ -23,5 +24,7 @@ describe("fetchHarnessCatalog", () => {
     const catalog = await fetchHarnessCatalog();
 
     expect(catalog.fileMentionHarnesses).toEqual(new Set(["claude-sdk"]));
+    expect(catalog.usageHarnesses).toEqual(new Set(["claude-native", "claude-sdk"]));
+    expect(catalog.labels["claude-native"]).toBeUndefined();
   });
 });

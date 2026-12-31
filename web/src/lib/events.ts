@@ -19,6 +19,7 @@ import type {
   ErrorInfo,
   FileEditRequest,
   ModelUsage,
+  RateLimitWindow,
   RememberScope,
   Response,
   SandboxLaunchStage,
@@ -609,6 +610,7 @@ export interface SessionUsageEvent {
   totalCostUsd?: number;
   costHidden?: true;
   usageByModel?: Record<string, ModelUsage>;
+  rateLimits?: RateLimitWindow[];
 }
 
 /**

@@ -738,9 +738,20 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
     bridge_dir.mkdir()
     parent = tmp_path / "sess.jsonl"
     parent.write_text("parent", encoding="utf-8")
-    monkeypatch.setattr(
-        forwarder, "read_claude_context_state", lambda _bridge: {"total_cost_usd": 0.25}
+    from omnigent.harnesses.claude_native.status import normalize_status_payload
+
+    status = normalize_status_payload(
+        {
+            "context_window": {"context_window_size": 200_000, "used_percentage": 3},
+            "cost": {"total_cost_usd": 0.25},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 80, "resets_at": 2_000_000_000},
+                "seven_day": {"used_percentage": 40},
+                "spend_limit": {"used_percentage": 15},
+            },
+        }
     )
+    monkeypatch.setattr(forwarder, "read_claude_context_state", lambda _bridge: status)
 
     def _fail_estimate(**_kwargs: Any) -> float | None:
         raise AssertionError("estimator must not run without sub-agents")
@@ -773,6 +784,10 @@ async def test_forward_session_cost_posts_status_when_no_subagents(
         {
             "cumulative_cost_usd": pytest.approx(0.25),
             "policy_cost_usd": pytest.approx(0.25),
+            "rate_limits": [
+                {"window_minutes": 300, "used_percent": 80, "resets_at": 2_000_000_000},
+                {"window_minutes": 10080, "used_percent": 40},
+            ],
         }
     ]
     assert dedupe.posted_cost == pytest.approx(0.25)

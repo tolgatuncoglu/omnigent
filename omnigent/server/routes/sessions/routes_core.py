@@ -76,6 +76,7 @@ from omnigent.harnesses.codex_native.side_chat import EFFORT_RESET_LABEL, is_sid
 from omnigent.harnesses.codex_native.timeouts import (
     SETTINGS_FORWARD_TIMEOUT_SECONDS as _CODEX_SETTINGS_FORWARD_TIMEOUT_S,
 )
+from omnigent.harnesses.rate_limits import rate_limit_windows
 from omnigent.inner._subprocess_lifecycle import (
     await_cleanup_task,
     await_joined,
@@ -3590,6 +3591,10 @@ def register_core_routes(
             request=request,
         )
         snapshot.side_chat_allowed = side_chat_ok
+        if permission_store is None or access.user_grant_level == LEVEL_OWNER:
+            snapshot.rate_limits = (
+                rate_limit_windows(conv.session_usage.get("rate_limits")) or None
+            )
         from omnigent.factory.role_launch import (
             ROLE_CONTINUATION_SOURCE_LABEL_KEY,
             role_requires_approval,

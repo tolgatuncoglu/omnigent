@@ -48,6 +48,7 @@ interface HarnessCatalogRow {
     integration_mode?: string | null;
     effort?: string | null;
     workspace_file_mentions?: boolean | null;
+    usage_reporting?: boolean | null;
   } | null;
 }
 
@@ -56,6 +57,7 @@ const ACP_INTEGRATION_MODE = "acp-subprocess";
 
 interface HarnessCatalogWire {
   data?: HarnessCatalogRow[];
+  usage_harnesses?: string[];
   // Setup steps keyed by EVERY harness spelling a session may declare (native
   // wrappers + installable non-picker ids), not just the picker rows in `data`.
   setup_steps?: Record<string, SetupStepWire[]>;
@@ -72,6 +74,7 @@ export interface HarnessCatalog {
   effortFamilies: Record<string, string>;
   /** ids the server declares ``workspace_file_mentions`` for. */
   fileMentionHarnesses: ReadonlySet<string>;
+  usageHarnesses: ReadonlySet<string>;
 }
 
 /** Pull each row's declared effort family; rows without one are skipped. */
@@ -93,11 +96,13 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
   const labels: Record<string, string> = { ...BRAIN_HARNESS_LABELS };
   const acpHarnesses = new Set<string>();
   const fileMentionHarnesses = new Set<string>();
+  const usageHarnesses = new Set(Array.isArray(body.usage_harnesses) ? body.usage_harnesses : []);
   for (const row of body.data ?? []) {
     if (typeof row.id !== "string") continue;
     if (typeof row.label === "string") labels[row.id] = row.label;
     if (row.capabilities?.integration_mode === ACP_INTEGRATION_MODE) acpHarnesses.add(row.id);
     if (row.capabilities?.workspace_file_mentions === true) fileMentionHarnesses.add(row.id);
+    if (row.capabilities?.usage_reporting === true) usageHarnesses.add(row.id);
   }
   // The server keys setup_steps by every spelling (codex-native, opencode, …)
   // so the dialog resolves whatever harness the session declares.
@@ -109,6 +114,7 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
     acpHarnesses,
     effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
     fileMentionHarnesses,
+    usageHarnesses,
   };
 }
 
@@ -215,6 +221,13 @@ export function useFileMentionHarnesses(enabled = true): ReadonlySet<string> {
 }
 
 const NO_EFFORT_FAMILIES: Record<string, string> = {};
+
+const NO_USAGE_HARNESSES: ReadonlySet<string> = new Set();
+
+/** Includes native session ids that are absent from the picker. */
+export function useUsageHarnesses(enabled: boolean): ReadonlySet<string> {
+  return useHarnessCatalog((catalog) => catalog.usageHarnesses, NO_USAGE_HARNESSES, enabled);
+}
 
 /** harness id → declared effort family, from ``/v1/harnesses`` ``capabilities.effort``. */
 export function useHarnessEffortFamilies(enabled = true): Record<string, string> {

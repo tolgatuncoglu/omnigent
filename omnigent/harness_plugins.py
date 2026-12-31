@@ -372,6 +372,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_BASH_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     "codex-native": _C(
         _IM.NATIVE_TUI,
@@ -388,6 +389,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # streaming is declared True unless a live bench run proves a harness does
     # NOT emit token-level deltas. Only kiro-native is so proven (0 deltas over
@@ -410,6 +412,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_BASH_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # streaming=False is LIVE-VERIFIED: a bench run observed 0 text deltas.
     "cursor-native": _C(
@@ -427,6 +430,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         # the bench's table (its tool probe is skipped), so leave shell_tool_* None.
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # kiro_native_permissions.py: "TUI ACP recorder -> web elicitation".
     # streaming=False is LIVE-VERIFIED: a full SSE capture recorded 0 text
@@ -446,6 +450,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     "antigravity-native": _C(
         _IM.NATIVE_TUI,
@@ -462,6 +467,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     "goose-native": _C(
         _IM.NATIVE_TUI,
@@ -511,6 +517,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_BASH_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # OpenCode 2.x: streaming is backed by session.text.delta /
     # session.reasoning.delta events (see tests/fixtures/opencode_v2/events.ndjson).
@@ -535,6 +542,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         # The composed prompt is written once per launch to the per-session AGENTS.md.
         instruction_delivery=_ID.COMPOSED_SESSION_SNAPSHOT,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # devin-native wraps the resident `devin` TUI. Every axis below was
     # live-verified against devin 3000.10.21:
@@ -583,6 +591,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         # channel; it has no --append-system-prompt). See write_devin_agent_rule.
         instruction_delivery=_ID.AGENT_STARTUP_ADDITIVE,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     "hermes-native": _C(
         _IM.NATIVE_TUI,
@@ -599,6 +608,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         shell_tool_prompt=_SHELL_PROMPT,
         instruction_delivery=_ID.NOT_DELIVERED,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     # SDK / subprocess harnesses (run the vendor model directly). The first four
     # are bench-verified interrupt=streaming=True.
@@ -614,6 +624,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         streaming=True,
         instruction_delivery=_ID.COMPOSED_SESSION_SNAPSHOT,
         workspace_file_mentions=True,
+        usage_reporting=True,
     ),
     "codex": _C(
         _IM.CLI_SUBPROCESS,
@@ -626,6 +637,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     # Genie Code CLI serves codex's app-server protocol; it signs in and picks
     # its model through its own onboarding.
@@ -640,6 +652,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     "pi": _C(
         _IM.CLI_SUBPROCESS,
@@ -652,6 +665,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     "openai-agents": _C(
         _IM.SDK_IN_PROCESS,
@@ -664,6 +678,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     "cursor": _C(
         _IM.SDK_IN_PROCESS,
@@ -676,6 +691,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.FIRST_USER_PREFIX,
+        usage_reporting=True,
     ),
     "antigravity": _C(
         _IM.SDK_IN_PROCESS,
@@ -690,6 +706,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     # Generic ACP harness — drives any user-configured ACP agent command. Same
     # profile as goose/qwen (own-auth, cold resume, SSE permission), but its
@@ -705,6 +722,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.FIRST_USER_PREFIX,
+        usage_reporting=True,
     ),
     "goose": _C(
         _IM.ACP_SUBPROCESS,
@@ -717,6 +735,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.FIRST_USER_PREFIX,
+        usage_reporting=True,
     ),
     "qwen": _C(
         _IM.ACP_SUBPROCESS,
@@ -729,6 +748,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.FIRST_USER_PREFIX,
+        usage_reporting=True,
     ),
     "kimi": _C(
         _IM.CLI_SUBPROCESS,
@@ -741,6 +761,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.NOT_DELIVERED,
+        usage_reporting=True,
     ),
     "hermes": _C(
         _IM.CLI_SUBPROCESS,
@@ -765,6 +786,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
     # open-responses is resolved via an alternate path, but its executor
     # (omnigent/inner/open_responses_sdk.py) is concrete: interrupt_session()
@@ -782,6 +804,7 @@ _BUILTIN_CAPABILITIES: dict[str, HarnessCapabilities] = {
         interrupt=True,
         streaming=True,
         instruction_delivery=_ID.COMPOSED_PER_TURN,
+        usage_reporting=True,
     ),
 }
 

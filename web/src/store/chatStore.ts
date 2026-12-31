@@ -204,6 +204,7 @@ import type {
   BackgroundTaskInfo,
   ContentBlock,
   ModelUsage,
+  RateLimitWindow,
   NativeModelOption,
   PendingInput,
   SandboxStatus,
@@ -1224,6 +1225,7 @@ export interface ConversationState {
    * ``null`` while unknown or unpriced, never a misleading ``$0.00``.
    */
   sessionCostUsd: number | null;
+  sessionRateLimits: RateLimitWindow[] | null;
   /**
    * Per-model usage breakdown over the active session's subtree (itself +
    * sub-agents), keyed by raw harness model id. Hydrated separately on
@@ -2799,6 +2801,7 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
   contextWindow: null,
   tokensUsed: null,
   sessionCostUsd: null,
+  sessionRateLimits: null,
   sessionUsageByModel: null,
   sessionUsageLoading: false,
   gitBranch: null,
@@ -7227,6 +7230,10 @@ async function bindStream(
         // back re-projects (it does not re-bind, so it cannot recompute it).
         sessionReasoningEffort: effectiveEffort,
         tokensUsed: session.lastTotalTokens ?? null,
+        sessionRateLimits:
+          state.sessionRateLimits !== stateBeforeFetch.sessionRateLimits
+            ? state.sessionRateLimits
+            : (session.rateLimits ?? null),
         sessionCostUsd:
           state.sessionCostUsd !== stateBeforeFetch.sessionCostUsd
             ? state.sessionCostUsd
@@ -7509,6 +7516,7 @@ function reconnectStatusPatch(
   patch.backgroundAgents = snapshotBackgroundAgents(session);
   if (session.contextWindow != null) patch.contextWindow = session.contextWindow;
   if (session.lastTotalTokens != null) patch.tokensUsed = session.lastTotalTokens;
+  if (session.rateLimits) patch.sessionRateLimits = session.rateLimits;
   if (session.costHidden) {
     if (queryClient !== null) invalidateAgentCosts(queryClient, true);
     patch.sessionCostUsd = null;
@@ -10901,6 +10909,7 @@ export function handleSessionEvent(event: StreamEvent, streamConversationId?: st
         tokensUsed?: number;
         contextWindow?: number;
         sessionCostUsd?: number | null;
+        sessionRateLimits?: RateLimitWindow[];
         sessionUsageByModel?: Record<string, ModelUsage>;
       } = {};
       if (event.contextTokens !== undefined) {
@@ -10909,6 +10918,7 @@ export function handleSessionEvent(event: StreamEvent, streamConversationId?: st
       if (event.contextWindow !== undefined) {
         patch.contextWindow = event.contextWindow;
       }
+      if (event.rateLimits) patch.sessionRateLimits = event.rateLimits;
       if (event.costHidden) {
         patch.sessionCostUsd = null;
       } else if (event.totalCostUsd !== undefined) {

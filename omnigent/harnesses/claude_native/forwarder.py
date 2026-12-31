@@ -3867,6 +3867,8 @@ async def _forward_session_cost(
     # only when the display cost moves: that is the value being attributed
     # (``policy_cost_usd``-only mid-turn posts carry no new display cost).
     if "cumulative_cost_usd" in payload and isinstance(status_state, dict):
+        if limits := status_state.get("rate_limits"):
+            payload["rate_limits"] = limits
         model = status_state.get("model")
         if isinstance(model, str) and model:
             payload["model"] = model

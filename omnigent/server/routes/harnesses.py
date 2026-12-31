@@ -6,7 +6,11 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from omnigent.harness_plugins import harness_catalog, harness_setup_steps_by_spelling
+from omnigent.harness_plugins import (
+    harness_capabilities,
+    harness_catalog,
+    harness_setup_steps_by_spelling,
+)
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 
@@ -27,6 +31,12 @@ def create_harnesses_router(*, auth_provider: AuthProvider | None = None) -> API
         return {
             "data": harness_catalog(),
             "setup_steps": harness_setup_steps_by_spelling(),
+            # Native wrappers and other non-picker harnesses can also report usage.
+            "usage_harnesses": [
+                name
+                for name, capability in harness_capabilities().items()
+                if capability.usage_reporting
+            ],
         }
 
     return router

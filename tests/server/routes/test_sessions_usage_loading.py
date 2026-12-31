@@ -399,6 +399,13 @@ async def test_usage_snapshot_accepts_read_only_collaborator(
 ) -> None:
     usage_app.permissions.ensure_user(_READER)
     usage_app.permissions.grant(_READER, usage_app.parent_id, LEVEL_READ)
+    usage_app.conversations.increment_session_usage(
+        usage_app.parent_id, {"rate_limits": [{"used_percent": 84}]}
+    )
+    owner = await usage_client.get(
+        f"/v1/sessions/{usage_app.parent_id}", params=_USAGE_SNAPSHOT_PARAMS
+    )
+    assert owner.json()["rate_limits"] == [{"used_percent": 84}]
     response = await usage_client.get(
         f"/v1/sessions/{usage_app.parent_id}",
         params=_USAGE_SNAPSHOT_PARAMS,
@@ -406,6 +413,7 @@ async def test_usage_snapshot_accepts_read_only_collaborator(
     )
     assert response.status_code == 200, response.text
     assert response.json()["total_cost_usd"] == 7.75
+    assert response.json().get("rate_limits") is None
 
 
 @pytest.mark.parametrize(

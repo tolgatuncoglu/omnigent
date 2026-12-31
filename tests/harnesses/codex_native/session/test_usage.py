@@ -78,7 +78,16 @@ def test_forwarder_posts_codex_usage_live_per_frame(
                 "conv_123",
             )
             elicitation_tracker = _elicitation_tracker()
-            for event in [_usage_event(100), _usage_event(150)]:
+            limits = {
+                "method": "account/rateLimits/updated",
+                "params": {
+                    "rateLimits": {
+                        "primary": {"usedPercent": 0, "windowDurationMins": 300},
+                        "secondary": {"resetsAt": 2_000_000_000},
+                    }
+                },
+            }
+            for event in [_usage_event(100), limits, _usage_event(150)]:
                 await codex_native_forwarder._handle_event(
                     client,
                     session_id="conv_123",
@@ -134,6 +143,7 @@ def test_forwarder_posts_codex_usage_live_per_frame(
     assert posts_after_usage_updates[1]["data"] == {
         "context_tokens": 150,
         "cumulative_input_tokens": 150,
+        "rate_limits": [{"used_percent": 0, "window_minutes": 300}, {"resets_at": 2_000_000_000}],
     }
     # Text still streams via its own coalescer — the per-frame usage posts
     # neither swallowed nor blocked it.

@@ -754,6 +754,9 @@ def apply_session_usage_delta(current: dict[str, Any], delta: dict[str, Any]) ->
                     if not _is_addable_usage_increment(sub_value):
                         continue
                     bucket[sub_key] = bucket.get(sub_key, 0) + sub_value
+        elif key == "rate_limits":
+            # A plan window is a snapshot, never a counter.
+            current[key] = value
         elif _is_addable_usage_increment(value):
             current[key] = current.get(key, 0) + value
 
