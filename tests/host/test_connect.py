@@ -5047,6 +5047,9 @@ async def test_cancelled_account_probe_request_does_not_block_disconnect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An in-flight vendor probe cannot delay Ctrl-C past event-loop shutdown."""
+    monkeypatch.setattr(
+        "omnigent.runner.pull_request_metadata.start_capability_check", lambda: None
+    )
     probe_started = threading.Event()
     probe_release = threading.Event()
     probe_cancelled = threading.Event()
