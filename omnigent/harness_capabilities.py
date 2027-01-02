@@ -145,6 +145,9 @@ class HarnessCapabilities:
         ``[Attached: <path>]`` marker in a user message with its own file tools.
         Enables the web composer's ``@``-file mentions and the file viewer's
         "Attach to agent" action. ``None`` makes no claim.
+    :param usage_reporting: Supplies session cost, billable tokens for pricing, or plan
+        windows. Context occupancy alone does not qualify.
+    :param idle_usage_provider: Shared CLI login for explicit, sessionless quota reads.
     """
 
     integration_mode: IntegrationMode
@@ -165,6 +168,8 @@ class HarnessCapabilities:
     shell_tool_prompt: str | None = None
     instruction_delivery: InstructionDelivery = InstructionDelivery.UNKNOWN
     workspace_file_mentions: bool | None = None
+    usage_reporting: bool | None = None
+    idle_usage_provider: str | None = None
 
     def as_dict(self) -> dict[str, str | bool | None]:
         """Return a JSON-serializable view for the ``/v1/harnesses`` catalog."""
@@ -187,4 +192,6 @@ class HarnessCapabilities:
             "shell_tool_prompt": self.shell_tool_prompt,
             "instruction_delivery": self.instruction_delivery.value,
             "workspace_file_mentions": self.workspace_file_mentions,
+            "usage_reporting": self.usage_reporting,
+            "idle_usage_provider": self.idle_usage_provider,
         }

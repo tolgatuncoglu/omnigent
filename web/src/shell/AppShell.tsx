@@ -14,6 +14,7 @@ import { RenderErrorBoundary } from "@/components/RenderErrorBoundary";
 import { PaneLoading } from "@/components/PageLoading";
 import { GridSessionsProvider, useGridSessions } from "@/grid/GridSessionsContext";
 import { GridWorkspace } from "@/grid/GridWorkspace";
+import { UsageBar } from "./UsageBar";
 import { usePullRequestsV2 } from "@/lib/workspaceSurfaces";
 import { PullRequestLinkHost } from "@/shell/pullRequestLinks/PullRequestLinkHost";
 import {
@@ -622,6 +623,15 @@ export function AppShell() {
 function GridSessionMain(props: ComponentProps<"main">) {
   const grids = useGridSessions();
   return <main {...props} data-grid-session={grids?.enabled ? grids.conversationId : undefined} />;
+}
+
+function WorkspaceWithUsage(props: ComponentProps<typeof GridWorkspace>) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <GridWorkspace {...props} />
+      <UsageBar />
+    </div>
+  );
 }
 
 function AppShellImpl() {
@@ -3800,7 +3810,7 @@ function AppShellImpl() {
             {/* Content region (everything right of the sidebar): a relative
           flex row holding the chat+workspace group and the push panels
           as siblings. */}
-            <GridWorkspace
+            <WorkspaceWithUsage
               active={canvasMode}
               conversationId={conversationId}
               minConversationWidth={workspacePanelVisible ? preferredConversationWidth : undefined}
@@ -4226,7 +4236,7 @@ function AppShellImpl() {
                 openContentSearchResult={openContentSearchResult}
                 setMobileFileTarget={setMobileFileTarget}
               />
-            </GridWorkspace>
+            </WorkspaceWithUsage>
           </div>
           {sharedConversationId && (
             <PermissionsModal

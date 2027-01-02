@@ -72,6 +72,7 @@ from omnigent.harnesses.claude_native.diagnostics import ClaudeDebugLogFollower
 from omnigent.harnesses.claude_native.input_completion import ClaudeInputBoundaries
 from omnigent.harnesses.claude_native.message_display_hook import MESSAGE_DELTAS_FILE
 from omnigent.harnesses.claude_native.status import sync_raw_status_context
+from omnigent.harnesses.rate_limits import RateLimitWindow, rate_limit_windows
 from omnigent.inner.hook_scripts.subagent_router import AGENT_TOOL_NAMES
 from omnigent.models.model_metadata import concrete_reported_model
 from omnigent.native._native_post_delivery import (
@@ -1048,6 +1049,7 @@ class _ForwardDedupeState:
     # statusLine total ``S`` verbatim (matches /cost in the Claude TUI).
     # Kept to suppress duplicate posts when S hasn't advanced.
     posted_cost: float | None = None
+    posted_rate_limits: list[RateLimitWindow] | None = None
     # Last POLICY/budget cost (USD) POSTed as ``policy_cost_usd`` —
     # ``max(S, forwarder transcript estimate)``, which reflects in-flight
     # sub-agent spend so the gate can block mid-turn. Separate baseline
@@ -3857,6 +3859,10 @@ async def _forward_session_cost(
         dedupe.posted_policy_cost is None or policy_cost > dedupe.posted_policy_cost
     ):
         payload["policy_cost_usd"] = policy_cost
+    has_cost = bool(payload)
+    limits = rate_limit_windows(status_state.get("rate_limits")) if status_state else []
+    if limits and limits != dedupe.posted_rate_limits:
+        payload["rate_limits"] = limits
     if not payload:
         return
     # Tag a display-cost (S) advance with the active model captured by the
@@ -3872,7 +3878,7 @@ async def _forward_session_cost(
             payload["model"] = model
     # Display-only estimates ride a cost post (never alone) so an older server ignores
     # them; one that moves while neither cost advances waits for the next post.
-    if subagent_costs and subagent_costs != dedupe.posted_subagent_costs:
+    if has_cost and subagent_costs and subagent_costs != dedupe.posted_subagent_costs:
         payload["subagent_costs_usd"] = subagent_costs
     try:
         await _post_external_session_usage(
@@ -3881,6 +3887,14 @@ async def _forward_session_cost(
             usage=payload,
         )
     except httpx.HTTPError as exc:
+        if (
+            not has_cost
+            and isinstance(exc, httpx.HTTPStatusError)
+            and exc.response.status_code in (400, 422)
+        ):
+            # An older server cannot accept a quota-only report.
+            dedupe.posted_rate_limits = limits
+            return
         _note_forwarding_interrupted()
         dedupe.cost_retry_failures += 1
         delay = min(30.0, float(2 ** min(dedupe.cost_retry_failures - 1, 5)))
@@ -3903,6 +3917,8 @@ async def _forward_session_cost(
     dedupe.cost_retry_not_before = 0.0
     if "cumulative_cost_usd" in payload:
         dedupe.posted_cost = display_cost
+    if "rate_limits" in payload:
+        dedupe.posted_rate_limits = limits
     if "policy_cost_usd" in payload:
         dedupe.posted_policy_cost = policy_cost
     if "subagent_costs_usd" in payload:
