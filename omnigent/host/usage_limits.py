@@ -181,7 +181,7 @@ async def _stop(proc: asyncio.subprocess.Process, *, graceful: bool, deadline: f
 
 
 async def _spawn(
-    command: str, args: tuple[str, ...], env: Mapping[str, str], cwd: str
+    command: str, args: tuple[str, ...], env: Mapping[str, str], cwd: str | None
 ) -> asyncio.subprocess.Process:
     proc = await asyncio.create_subprocess_exec(
         command,
@@ -261,22 +261,22 @@ async def probe_codex(command: tuple[str, ...]) -> list[RateLimitWindow]:
     """Ask codex app-server for rate limits without starting a thread."""
     deadline = asyncio.get_running_loop().time() + CODEX_PROBE_SECONDS
     env = os.environ.copy()
-    with tempfile.TemporaryDirectory(prefix="omnigent-usage-") as cwd:
-        proc = await _spawn(command[0], (*command[1:], *CODEX_PROBE_ARGS), env, cwd)
-        answered = False
-        try:
-            async with asyncio.timeout_at(deadline):
-                await _codex_request(
-                    proc,
-                    1,
-                    "initialize",
-                    {"clientInfo": {"name": "omnigent", "version": "0.1"}},
-                )
-                await _write_line(proc, {"method": "initialized"})
-                result = await _codex_request(proc, 2, "account/rateLimits/read", None)
-            answered = True
-        finally:
-            await _stop(proc, graceful=answered, deadline=deadline)
+    # Like account/read, inherit the host cwd so wrappers select the same account.
+    proc = await _spawn(command[0], (*command[1:], *CODEX_PROBE_ARGS), env, None)
+    answered = False
+    try:
+        async with asyncio.timeout_at(deadline):
+            await _codex_request(
+                proc,
+                1,
+                "initialize",
+                {"clientInfo": {"name": "omnigent", "version": "0.1"}},
+            )
+            await _write_line(proc, {"method": "initialized"})
+            result = await _codex_request(proc, 2, "account/rateLimits/read", None)
+        answered = True
+    finally:
+        await _stop(proc, graceful=answered, deadline=deadline)
     return normalize_codex_rate_limits(result)
 
 

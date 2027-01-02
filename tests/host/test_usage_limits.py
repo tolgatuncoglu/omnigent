@@ -76,20 +76,27 @@ async def test_codex_usage_follows_account_wrapper_and_arguments(
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     (tmp_path / "auth.json").touch()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".use-project-account").touch()
+    monkeypatch.chdir(project)
     wrapper = tmp_path / "wrapper.py"
     wrapper.write_text("""
 import json, os, sys
 assert sys.argv[1:3] == ["--home", os.environ["CODEX_HOME"]]
 assert sys.argv[-1] == "app-server"
+project_account = os.path.isfile(".use-project-account")
+email = "one@example.test" if project_account else "other@example.test"
+used = int(sys.argv[3]) if project_account else 99
 for line in sys.stdin:
     message = json.loads(line)
     if "id" not in message:
         continue
     result = {}
     if message["method"] == "account/read":
-        result = {"account": {"type": "chatgpt", "email": "one@example.test"}}
+        result = {"account": {"type": "chatgpt", "email": email}}
     elif message["method"] == "account/rateLimits/read":
-        result = {"rateLimits": {"primary": {"usedPercent": int(sys.argv[3])}}}
+        result = {"rateLimits": {"primary": {"usedPercent": used}}}
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """)
     profile = "27"
